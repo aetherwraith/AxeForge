@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "cJSON.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -108,6 +109,9 @@ static void mempool_task(void *)
 {
     // Work on a copy so the UI never sees a half-updated set.
     static MempoolState next;
+    // HTTPS checks the certificate's dates: wait for the clock (the weather task
+    // syncs it) rather than failing the first fetch on a 1970 clock
+    for (int i = 0; i < 30 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(1000));
     while (true) {
         const Settings &cfg = settings::get();
         uint32_t wait = POLL_S;

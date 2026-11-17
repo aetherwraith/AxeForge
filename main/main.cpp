@@ -179,6 +179,12 @@ extern "C" void app_main(void)
         g_state.status = SysStatus::Fault;
         snprintf(g_state.fault, sizeof(g_state.fault), "%s", board::error_text(e));
         ESP_LOGE(TAG, "hardware init failed: %s", g_state.fault);
+        // No power-up now, but the pool, miner and tuner tasks still start: when
+        // the monitor's retry brings the chips up later they must find work (a
+        // BS-1 came up 30 s after boot and then mined nothing, no pool connected).
+        pools::start();
+        miner::start();
+        tuner::start();
         return;  // web UI and display stay up so the user can see why
     }
 
