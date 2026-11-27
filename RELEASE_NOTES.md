@@ -4,7 +4,10 @@ Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workfl
 
 ## Unreleased
 
-_Nothing yet._
+### Fixes
+- Bitfortun BS-1: every boot failed its first power-up, because the boot check wanted a chip temperature sensor and didn't count the regulator's, which the BS-1 uses. When that check fails, startup now still starts the pools: the chip came up 30 s later through the fault retry but had no pool, so it mined nothing.
+- After a fault the miner had 3 retries for its whole uptime. They now refill after an hour of normal mining, so a 12 V dip days later is retried again. An input (supply) fault also keeps retrying every 10 minutes once the quick retries are used, and doesn't drop the saved clock to stock.
+- The mempool fetch waits for the clock, like the weather does, so boot has no certificate errors.
 
 ## AxeForge v1.5.0
 

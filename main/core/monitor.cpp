@@ -31,6 +31,7 @@ static const char *TAG = "monitor";
 #define COOLDOWN_HYST_C 20.0f
 #define RECOVERY_FREQ_DROP 50
 #define MAX_FAULT_RETRIES 3
+#define SLOW_RETRY_S 600  // input (supply) faults, once the quick retries are used
 #define MAX_OVERHEAT_RETRIES 3
 #define MAX_RESUME_TRIES 5   // power-ups after a price pause before it counts as a fault
 #define RESUME_WAIT_S 60
@@ -153,6 +154,9 @@ static void monitor_task(void *)
     FanPI asic_pi, vr_pi;
     int tick = 0;
     int fault_retries = 0;
+    int healthy_s = 0;        // mining without a fault since the last retry
+    bool input_fault = false; // the last fault was the regulator's input (a supply dip)
+    int slow_wait = 0;
     int overheat_retries = 0, recovery_wait = 0;
     int sensor_bad = 0;
     int crit_chip = 0, crit_vr = 0, crit_power = 0;
@@ -169,6 +173,18 @@ static void monitor_task(void *)
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         g_state.uptime_s++;
+        // The fault retries are for this fault, not for the miner's life: after an
+        // hour of normal mining the budget is full again. Without this, a 12 V dip
+        // days later (a BS-1 in the field) found it spent and left the miner off.
+        if (g_state.status == SysStatus::Mining) {
+            input_fault = false;
+            if (++healthy_s >= 3600 && fault_retries) {
+                fault_retries = 0;
+                ESP_LOGI(TAG, "an hour without faults: the fault retries are available again");
+            }
+        } else {
+            healthy_s = 0;
+        }
         // flash writes asked for by the tasks that run on PSRAM stacks
         settings::flush();
         swarm::flush();
@@ -322,6 +338,7 @@ static void monitor_task(void *)
                 board::Error e = board::check_faults();
                 if (e != board::Error::None) {
                     emergency(SysStatus::Fault, board::error_text(e));
+                    input_fault = e == board::Error::PsuFault;
                     continue;
                 }
             }
@@ -401,11 +418,16 @@ static void monitor_task(void *)
                     miner::pause(false);
                 }
             }
-        } else if (g_state.status == SysStatus::Fault && fault_retries < MAX_FAULT_RETRIES) {
+        } else if (g_state.status == SysStatus::Fault &&
+                   (fault_retries < MAX_FAULT_RETRIES || (input_fault && ++slow_wait >= SLOW_RETRY_S))) {
+            // An input fault is the supply, not the miner: a dip passes. After the
+            // quick retries it keeps trying every SLOW_RETRY_S; other faults stay off.
             static int wait = 0;
-            if (++wait >= 30) {
+            if (fault_retries >= MAX_FAULT_RETRIES || ++wait >= 30) {
                 wait = 0;
-                fault_retries++;
+                slow_wait = 0;
+                if (fault_retries < MAX_FAULT_RETRIES) fault_retries++;
+                else ESP_LOGW(TAG, "input fault: trying again (every %d min)", SLOW_RETRY_S / 60);
                 ESP_LOGW(TAG, "retrying after fault (%d/%d)", fault_retries, MAX_FAULT_RETRIES);
                 uint16_t f = cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
@@ -413,7 +435,8 @@ static void monitor_task(void *)
                 // The saved point itself may be what fails (#89: 0 chips at 450 MHz /
                 // 1.2 V on a Naja Duo, on every boot). From the second retry on, use
                 // the board's stock point, and keep it, so a restart comes up too.
-                const bool stock = fault_retries >= 2 && (lower != AF_STOCK_FREQ_MHZ || mv != AF_STOCK_MV);
+                // (not after a supply dip: the saved point had nothing to do with it)
+                const bool stock = !input_fault && fault_retries >= 2 && (lower != AF_STOCK_FREQ_MHZ || mv != AF_STOCK_MV);
                 if (stock) {
                     lower = AF_STOCK_FREQ_MHZ;
                     mv = AF_STOCK_MV;
