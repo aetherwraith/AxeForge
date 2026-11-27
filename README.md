@@ -26,6 +26,9 @@ AxeForge runs on 24 boards: the NerdQAxe family and most Bitaxes, plus a few oth
 - **Hard safety limits** compiled in: power, temperature, fan stall and lost-voltage cut-offs that the web UI can't switch off.
 - **Screens**: every page on the stock T-Display-S3 and on a 3.5" panel, two pages you lay out yourself, and four themes, one of them the DTV Electronics look.
 - **Updates and rollback**: one click (or automatic) updates from GitHub, and a new version that doesn't mine is rolled back by itself.
+- **Quiet hours** for a miner in the bedroom: a lower clock, capped fans and a dimmed screen at night, with the tune kept for the morning.
+- **Daily report** on Discord or Telegram: hashrate, shares, best share, energy and cost for the day in one message.
+- **History** kept over restarts: power cuts, brownouts, crashes, faults and watchdog restarts with the time they happened.
 - **Extras**: Swarm view of every miner on your network, Discord and Telegram alerts, electricity-price pausing, a power-supply check, two-factor login and Ethernet.
 
 Every board below has been run by owners, apart from the ones marked otherwise. Keep a backup of your stock flash so you can always go back (see [Flashing](#flashing)).

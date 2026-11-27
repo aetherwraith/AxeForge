@@ -4,7 +4,13 @@ Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workfl
 
 ## Unreleased
 
+### New
+- **Quiet hours.** Pick a window (say 22:00 to 07:00) and the miner runs at a lower clock with the fans capped, for one in a bedroom or living room. Tuning → Quiet hours: the clock as a share of normal (50-100 %, the voltage stays so it stays stable) and the most the fans may run. The tuner pauses for the night and keeps its point, so the morning starts where it left off. Near a temperature limit the fans still go to full speed. Uses the time zone of your weather city. The screen dims too (to 10 % by default, or off), and a button press still lights it.
+- **History that survives restarts.** System → History lists the last 24 things that happened to the miner: how each boot came about (power-on, brownout, crash, hang, restart and who asked for it), start-up failures, power cuts and what caused them, recoveries, watchdog restarts, pool reconnects, price pauses and update rollbacks, with the date and time. "It was off this morning" now has an answer without a serial cable. Also at `/api/incidents`.
+- **Daily report.** Switch on "Daily report" in the notification events and pick an hour: once a day Discord or Telegram gets the last 24 hours in one message: average hashrate, shares, best share, energy (and cost, with your electricity price set), the hottest chip, and how many entries the History got. Off by default.
+
 ### Fixes
+- Miners on Ethernet with no Wi-Fi saved switch the radio off. Left on, it logged "Haven't to connect to a suitable AP now!" twice every 2 seconds, which buried everything else in the log (BS-1). It comes back on when the cable is pulled or the Wi-Fi form scans for networks.
 - Bitfortun BS-1: every boot failed its first power-up, because the boot check wanted a chip temperature sensor and didn't count the regulator's, which the BS-1 uses. When that check fails, startup now still starts the pools: the chip came up 30 s later through the fault retry but had no pool, so it mined nothing.
 - After a fault the miner had 3 retries for its whole uptime. They now refill after an hour of normal mining, so a 12 V dip days later is retried again. An input (supply) fault also keeps retrying every 10 minutes once the quick retries are used, and doesn't drop the saved clock to stock.
 - The mempool fetch waits for the clock, like the weather does, so boot has no certificate errors.

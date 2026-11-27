@@ -32,6 +32,7 @@ extern "C" {
 
 #include "asic/bm13xx.h"
 #include "core/settings.h"
+#include "core/incidents.h"
 #include "core/state.h"
 #include "mining/miner.h"
 #include "net/wifi.h"
@@ -219,6 +220,7 @@ static bool watchdog_reconnect(Pool &p)
     ESP_LOGW(TAG, "[%d] watchdog: %s, reconnecting", p.idx, why);
     snprintf(g_state.wd_last, sizeof(g_state.wd_last), "pool %d: %s", p.idx + 1, why);
     g_state.wd_pool++;
+    incidents::add(incidents::Pool, "Pool %d reconnected: %s", p.idx + 1, why);
     set_status(p, "Watchdog: %s, reconnecting", why);
     return true;
 }

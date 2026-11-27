@@ -9,6 +9,7 @@
 #include "nvs.h"
 
 #include "core/board.h"
+#include "core/incidents.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/notify.h"
@@ -49,6 +50,8 @@ static void roll_back(const char *why)
     ESP_LOGE(TAG, "%s: going back to %s %s in '%s'", why, d.project_name, d.version, prev->label);
     if (esp_ota_set_boot_partition(prev) != ESP_OK) return;
     notify::post(NOTIFY_FAULT, "update rolled back to %s (%s)", d.version, why);
+    incidents::add(incidents::Update, "Update rolled back to %s: %s", d.version, why);
+    incidents::save_now();
     if (board::is_powered()) board::shutdown();
     vTaskDelay(pdMS_TO_TICKS(4000));  // give the message a moment to go out
     esp_restart();

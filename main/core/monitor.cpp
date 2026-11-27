@@ -12,8 +12,11 @@
 #include "core/board_config.h"
 #include "core/dust.h"
 #include "core/energy.h"
+#include "core/incidents.h"
 #include "core/ota_guard.h"
 #include "core/psu.h"
+#include "core/quiet.h"
+#include "core/report.h"
 #include "core/settings.h"
 #include "core/tuner.h"
 #include "core/state.h"
@@ -121,6 +124,7 @@ static bool restart_chain()
         return false;
     }
     g_state.wd_chain++;
+    incidents::add(incidents::Watchdog, "Chips restarted: %s", g_state.wd_last);
     miner::pause(false);
     notify::post(NOTIFY_FAULT, "watchdog restarted the chips: %s", g_state.wd_last);
     return true;
@@ -143,6 +147,7 @@ static void emergency(SysStatus status, const char *why)
     board::shutdown();
     g_state.status = status;
     snprintf(g_state.fault, sizeof(g_state.fault), "%s", why);
+    incidents::add(incidents::Fault, "Power cut: %s", why);
     notify::post(NOTIFY_FAULT, "power cut: %s (chip %.0f C, VR %.0f C, %.0f W)", why, g_state.chip_temp_max,
                  g_state.vr_temp, g_state.pin);
 }
@@ -188,11 +193,16 @@ static void monitor_task(void *)
         // flash writes asked for by the tasks that run on PSRAM stacks
         settings::flush();
         swarm::flush();
+        incidents::flush();
+        g_state.quiet = quiet::active();
         board::read_telemetry();
         psu::tick();
         ota_guard::tick();
         energy::tick();
-        if (g_state.uptime_s % 60 == 0) dust::tick_minute();
+        if (g_state.uptime_s % 60 == 0) {
+            dust::tick_minute();
+            report::tick_minute();
+        }
         Settings &cfg = settings::get();
         const board::Limits &lim = board::limits();
         bool sensors_ok = g_state.temp_ok && g_state.vr_temp_ok;
@@ -229,6 +239,10 @@ static void monitor_task(void *)
             // lost sensors and the last few degrees before a ceiling always mean 100 %
             for (int i = 0; i < 2; i++)
                 if (cfg.fan_mode[i] == 1) duty[i] = sensors_ok ? cfg.fan_manual[i] : 100;
+            // quiet hours cap the fans; the boosts below still win near a ceiling
+            if (g_state.quiet)
+                for (int i = 0; i < 2; i++)
+                    if (duty[i] > quiet::fan_cap_pct()) duty[i] = quiet::fan_cap_pct();
             if (g_state.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP - FAN_BOOST_MARGIN_C) duty[0] = duty[1] = 100;
             if (g_state.vr_temp >= lim.vr_ceil_c - FAN_BOOST_MARGIN_C) duty[1] = 100;
             // Bitair: the fan the purifier panel asked for is the least it gets
@@ -346,6 +360,7 @@ static void monitor_task(void *)
                 g_state.status != SysStatus::Fault) {
                 if (purifier::want_off()) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
                 else ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
+                incidents::add(incidents::Pause, "%s", purifier::want_off() ? "Chips off: purifier switched off" : "Chips off: electricity price above the limit");
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
@@ -452,6 +467,7 @@ static void monitor_task(void *)
                     }
                     g_state.status = SysStatus::Mining;
                     g_state.fault[0] = 0;
+                    incidents::add(incidents::Fault, "Back up at %u MHz / %u mV after the fault", lower, mv);
                     miner::pause(false);
                 }
             }

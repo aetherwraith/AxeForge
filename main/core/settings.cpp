@@ -278,6 +278,13 @@ void load()
     get_float(h, "pricemax", s.price_max);
     get_float(h, "eprice", s.energy_price);
     get_str(h, "currency", s.currency, sizeof(s.currency));
+    get_bool(h, "quieton", s.quiet_on);
+    get_u8(h, "quietfrom", s.quiet_from);
+    get_u8(h, "quietto", s.quiet_to);
+    get_u8(h, "quietclk", s.quiet_clock_pct);
+    get_u8(h, "quietfan", s.quiet_fan_pct);
+    get_u8(h, "quietscr", s.quiet_screen_pct);
+    get_u8(h, "rephour", s.report_hour);
     uint8_t nev_fixed = 0;
     nvs_get_u8(h, "nevfix", &nev_fixed);
     nvs_close(h);
@@ -380,6 +387,13 @@ void save()
     set_float(h, "pricemax", s.price_max);
     set_float(h, "eprice", s.energy_price);
     nvs_set_str(h, "currency", s.currency);
+    nvs_set_u8(h, "quieton", s.quiet_on);
+    nvs_set_u8(h, "quietfrom", s.quiet_from);
+    nvs_set_u8(h, "quietto", s.quiet_to);
+    nvs_set_u8(h, "quietclk", s.quiet_clock_pct);
+    nvs_set_u8(h, "quietfan", s.quiet_fan_pct);
+    nvs_set_u8(h, "quietscr", s.quiet_screen_pct);
+    nvs_set_u8(h, "rephour", s.report_hour);
     nvs_commit(h);
     nvs_close(h);
 }

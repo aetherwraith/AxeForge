@@ -15,6 +15,7 @@
 #include "nvs_flash.h"
 
 #include "core/board.h"
+#include "core/incidents.h"
 #include "core/board_config.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
@@ -140,6 +141,7 @@ extern "C" void app_main(void)
     }
 #endif
     settings::load();
+    incidents::load(g_state.reset_reason, rr == ESP_RST_SW ? web::previous_restart() : "");
     Settings &cfg = settings::get();
     ota_guard::boot(rr);  // before the stock fallback: a bad update goes back to the last AxeForge
     stats::load();
@@ -179,6 +181,7 @@ extern "C" void app_main(void)
         g_state.status = SysStatus::Fault;
         snprintf(g_state.fault, sizeof(g_state.fault), "%s", board::error_text(e));
         ESP_LOGE(TAG, "hardware init failed: %s", g_state.fault);
+        incidents::add(incidents::Fault, "Start-up failed: %s", g_state.fault);
         // No power-up now, but the pool, miner and tuner tasks still start: when
         // the monitor's retry brings the chips up later they must find work (a
         // BS-1 came up 30 s after boot and then mined nothing, no pool connected).

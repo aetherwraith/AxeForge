@@ -75,7 +75,7 @@ components:
         jobms: {type: integer, description: 'new job for the chips every N ms, 0 = default'}
         vrhz: {type: integer, description: 'version-rolling speed, Hz, 0 = default; BM1370 only'}
         tgchat: {type: string}
-        notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started'}
+        notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started, 32 clean the heatsink, 64 daily report'}
         bap: {type: boolean, description: the accessory port; reboots}
         blesetup: {type: boolean, description: Bluetooth Wi-Fi setup while in setup mode}
         priceon: {type: boolean, description: pause mining above a price}
@@ -85,6 +85,13 @@ components:
         pricemax: {type: number, description: 'ct/kWh for Energy-Charts, the URL''s own unit otherwise'}
         eprice: {type: number, description: 'per kWh in currency, 0 = market price'}
         currency: {type: string}
+        quieton: {type: boolean, description: quiet hours (lower clock and capped fans in a daily window)}
+        quietfrom: {type: integer, description: 'start hour, 0-23, local time'}
+        quietto: {type: integer, description: 'end hour, 0-23, local time; may be earlier than the start (over midnight)'}
+        quietclk: {type: integer, description: 'clock in quiet hours, % of the normal clock, 50-100'}
+        quietfan: {type: integer, description: 'fan cap in quiet hours, %, 20-100'}
+        quietscr: {type: integer, description: 'screen brightness cap in quiet hours, %, 0 = off'}
+        rephour: {type: integer, description: 'local hour of the daily report (notify bit 64)'}
   responses:
     Text:
       description: A short, human-readable result ("Saved.", "Rebooting...")
@@ -241,6 +248,7 @@ paths:
                       chain: {type: integer, description: chain restarts after the chips went silent or the hashrate froze}
                       pool: {type: integer, description: pool reconnects after unanswered shares or no new work}
                       last: {type: string, description: the last thing a watchdog acted on, for people}
+                  quiet: {type: boolean, description: quiet hours are on now}
                   psu:
                     type: object
                     description: the supply check
@@ -632,6 +640,28 @@ paths:
   /api/energy:
     post:
       summary: Reset the energy and cost totals
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
+  /api/incidents:
+    get:
+      summary: The history kept over restarts, newest first (24 entries)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    t: {type: integer, description: 'unix time; 0 if the clock was never set during that boot'}
+                    up: {type: integer, description: seconds since that boot}
+                    kind: {type: string, enum: [boot, fault, watchdog, pool, pause, update]}
+                    text: {type: string}
+  /api/incidents/clear:
+    post:
+      summary: Clear the history
       responses:
         '200': {$ref: '#/components/responses/Text'}
   /api/ota/keep:

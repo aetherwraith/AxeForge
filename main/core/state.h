@@ -194,6 +194,7 @@ struct MinerState {
     uint16_t wd_chain = 0;    // watchdog: chain restarts since boot
     uint16_t wd_pool = 0;     // watchdog: pool reconnects since boot
     char wd_last[72] = "";    // what the watchdog last did, for the web UI
+    bool quiet = false;       // quiet hours are on now (lower clock, capped fans)
     uint16_t fan_rpm[2] = {};
     uint8_t fan_pct = 0;
     uint8_t fan_duty[2] = {};

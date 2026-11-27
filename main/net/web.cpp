@@ -19,6 +19,7 @@
 
 #include "asic/bm13xx.h"
 #include "core/identify.h"
+#include "core/incidents.h"
 #include "core/board.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
@@ -278,6 +279,7 @@ static esp_err_t status_get(httpd_req_t *req)
         cJSON_AddNumberToObject(wd, "pool", g_state.wd_pool);
         cJSON_AddStringToObject(wd, "last", g_state.wd_last);
     }
+    cJSON_AddBoolToObject(r, "quiet", g_state.quiet);
     {
         const psu::State &p = psu::state();
         cJSON *po = cJSON_AddObjectToObject(r, "psu");
@@ -511,6 +513,13 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "pricemax", c.price_max);
     cJSON_AddNumberToObject(r, "eprice", c.energy_price);
     cJSON_AddStringToObject(r, "currency", c.currency);
+    cJSON_AddBoolToObject(r, "quieton", c.quiet_on);
+    cJSON_AddNumberToObject(r, "quietfrom", c.quiet_from);
+    cJSON_AddNumberToObject(r, "quietto", c.quiet_to);
+    cJSON_AddNumberToObject(r, "quietclk", c.quiet_clock_pct);
+    cJSON_AddNumberToObject(r, "quietfan", c.quiet_fan_pct);
+    cJSON_AddNumberToObject(r, "quietscr", c.quiet_screen_pct);
+    cJSON_AddNumberToObject(r, "rephour", c.report_hour);
     cJSON_AddNumberToObject(r, "fantgt", c.fan_target_c);
     cJSON_AddNumberToObject(r, "fanmin", c.fan_min_pct);
     cJSON_AddNumberToObject(r, "fmode0", c.fan_mode[0]);
@@ -805,7 +814,7 @@ static esp_err_t settings_post(httpd_req_t *req)
                  (*p >= 'A' && *p <= 'Z');
         if (ok) snprintf(c.tg_chat, sizeof(c.tg_chat), "%s", cv->valuestring);
     }
-    c.notify_events = (uint8_t) get_int(j, "notify", c.notify_events, 0, 0x3f);
+    c.notify_events = (uint8_t) get_int(j, "notify", c.notify_events, 0, 0x7f);
     cJSON *ep = cJSON_GetObjectItem(j, "eprice");
     if (cJSON_IsNumber(ep) && ep->valuedouble >= 0 && ep->valuedouble < 1000) c.energy_price = (float) ep->valuedouble;
     copy_str(j, "currency", c.currency, sizeof(c.currency));
@@ -815,6 +824,15 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.ble_setup = get_bool(j, "blesetup", c.ble_setup);
     c.ota_guard = get_bool(j, "otaguard", c.ota_guard);
     c.auto_update = get_bool(j, "autoupdate", c.auto_update);
+
+    // quiet hours
+    c.quiet_on = get_bool(j, "quieton", c.quiet_on);
+    c.quiet_from = (uint8_t) get_int(j, "quietfrom", c.quiet_from, 0, 23);
+    c.quiet_to = (uint8_t) get_int(j, "quietto", c.quiet_to, 0, 23);
+    c.quiet_clock_pct = (uint8_t) get_int(j, "quietclk", c.quiet_clock_pct, 50, 100);
+    c.quiet_fan_pct = (uint8_t) get_int(j, "quietfan", c.quiet_fan_pct, 20, 100);
+    c.quiet_screen_pct = (uint8_t) get_int(j, "quietscr", c.quiet_screen_pct, 0, 100);
+    c.report_hour = (uint8_t) get_int(j, "rephour", c.report_hour, 0, 23);
 
     // electricity price
     c.price_on = get_bool(j, "priceon", c.price_on);
@@ -904,6 +922,14 @@ static esp_err_t energy_post(httpd_req_t *req)
 {
     energy::reset_totals();
     return httpd_resp_sendstr(req, "Energy totals reset.");
+}
+
+static esp_err_t incidents_get(httpd_req_t *req) { return send_json(req, incidents::json()); }
+
+static esp_err_t incidents_clear_post(httpd_req_t *req)
+{
+    incidents::clear();
+    return httpd_resp_sendstr(req, "History cleared.");
 }
 
 static esp_err_t ota_keep_post(httpd_req_t *req)
@@ -1453,7 +1479,7 @@ void start()
     httpd_handle_t h = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 36;
+    cfg.max_uri_handlers = 40;
     cfg.recv_wait_timeout = 15;
     cfg.send_wait_timeout = 10;
     cfg.max_open_sockets = 8;
@@ -1496,6 +1522,8 @@ void start()
         {"/api/notify", HTTP_POST, notify_post, NULL},
         {"/api/otp", HTTP_GET, otp_get, NULL},
         {"/api/otp", HTTP_POST, otp_post, NULL},
+        {"/api/incidents", HTTP_GET, incidents_get, NULL},
+        {"/api/incidents/clear", HTTP_POST, incidents_clear_post, NULL},
     };
     for (auto u : uris) {
         if (strncmp(u.uri, "/api/", 5) == 0) {

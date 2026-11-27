@@ -112,6 +112,15 @@ struct Settings {
     // 0 = use the market price from the price mode, if that is on
     float energy_price = 0;
     char currency[5] = "€";
+
+    // quiet hours: a lower clock and capped fans from quiet_from to quiet_to (local hours)
+    bool quiet_on = false;
+    uint8_t quiet_from = 22;
+    uint8_t quiet_to = 7;
+    uint8_t quiet_clock_pct = 80;  // of the normal clock, 50..100
+    uint8_t quiet_fan_pct = 50;    // fan cap, 20..100
+    uint8_t quiet_screen_pct = 10; // screen brightness cap in quiet hours, 0 = screen off
+    uint8_t report_hour = 8;       // local hour of the daily report (NOTIFY_REPORT)
 };
 
 // notify_events bits
@@ -121,6 +130,7 @@ struct Settings {
 #define NOTIFY_POOL 0x08
 #define NOTIFY_BOOT 0x10
 #define NOTIFY_MAINTENANCE 0x20  // clean the heatsink
+#define NOTIFY_REPORT 0x40       // the daily report (off by default)
 
 namespace settings {
 void load();

@@ -371,6 +371,13 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="row" style="margin-top:12px"><div><label title="What you pay per kWh, for the power bill card. Leave 0 to use the market price from the price source above.">Your electricity price (per kWh)</label><input name="eprice" type="number" min="0" step="0.001" placeholder="0 = market price above"></div>
 <div><label title="The symbol shown next to costs on the dashboard.">Currency</label><input name="currency" maxlength="4" placeholder="€"></div></div>
 <p class="note">For the power bill card on the dashboard. With no price of your own, the Energy-Charts market price above is used while the price mode is on (wholesale, without taxes and fees).</p></div>
+<div class="card"><h3>Quiet hours <span class="tag" id="quietst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Run quieter at night</b><span>Between these hours the chips run at a lower clock and the fans are capped, for a miner in a bedroom or living room. The tuner pauses and keeps its point for the morning. Near a temperature limit the fans still go to full speed.</span></div><input class="tg" type="checkbox" name="quieton"></div>
+<div class="row" style="margin-top:12px"><div><label>From</label><select name="quietfrom"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div><div><label>Until</label><select name="quietto"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div></div>
+<div class="row"><div><label title="The clock during quiet hours, as a share of the normal (tuned or manual) clock. The voltage stays, so it stays stable.">Clock (% of normal) <span class="rv" id="qcv"></span></label><input type="range" name="quietclk" min="50" max="100" step="5" oninput="qcv.textContent=this.value"></div>
+<div><label title="The fans never run faster than this in quiet hours, unless a chip or the regulator gets close to its limit.">Fans at most (%) <span class="rv" id="qfv"></span></label><input type="range" name="quietfan" min="20" max="100" step="5" oninput="qfv.textContent=this.value"></div></div>
+<div class="row"><div><label title="The screen on the miner during quiet hours. 0 switches it off; a button press still lights it.">Screen at most (%) <span class="rv" id="qsv"></span></label><input type="range" name="quietscr" min="0" max="100" step="5" oninput="qsv.textContent=this.value"></div><div></div></div>
+<p class="note">Uses the time zone of the city under Clock &amp; weather (UTC without one). Nothing changes until the clock is set.</p></div>
 <div class="card"><h3>Manual point / tuner start</h3><div class="row">
 <div><label title="The chip clock the tuner starts from, or runs at with auto-tune off. Higher needs more voltage and makes more heat; the hard limit is the board&#x27;s stock point, or its envelope with Overclock on. 1 MHz steps.">Frequency (MHz)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" name="freq" min="100" max="750" step="1" style="flex:1" oninput="fnum.value=this.value"><input type="number" id="fnum" min="100" max="750" step="1" style="width:84px" oninput="this.form.freq.value=this.value"></div></div>
 <div><label title="The chip core voltage. Each clock needs enough of it or the chips make errors; more than needed is heat. 5 mV steps.">Core voltage (mV)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" name="mv" min="700" max="1500" step="5" style="flex:1" oninput="mvnum.value=this.value"><input type="number" id="mvnum" min="700" max="1500" step="5" style="width:84px" oninput="this.form.mv.value=this.value"></div></div></div>
@@ -467,6 +474,9 @@ hashrate as one chip per pool — or uses them as failover.</div>
  <button class="btn alt sm" id="logpause" onclick="logPaused=!logPaused;this.textContent=logPaused?'Resume':'Pause'">Pause</button>
  <button class="btn alt sm" onclick="logLines=[];renderLog()">Clear</button></span></h3>
  <div class="console" id="console"></div></div>
+<div class="card mb"><h3>History <span class="btns" style="margin:0"><button class="btn alt sm" type="button" onclick="clearInc()">Clear</button></span></h3>
+<p class="note" style="margin-top:0">Kept over restarts: how each boot came about (power cut, brownout, crash), faults and power cuts, watchdog restarts, pool drops and price pauses. The newest 24.</p>
+<div class="kv" id="inc"><div>--</div><div>loading</div></div></div>
 <div class="grid g2">
 <div class="card"><h3>Device</h3><div class="kv">
 <div>Board</div><div id="sboard">--</div><div>Firmware</div><div id="sver">--</div><div>Chips</div><div id="schips">--</div><div>Input</div><div id="svin">--</div>
@@ -491,6 +501,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="row"><div><label>Telegram bot token</label><input id="ntgtoken" placeholder="123456789:AA..." autocomplete="off"></div>
 <div><label>Telegram chat id</label><input id="ntgchat" placeholder="e.g. 123456789"></div></div>
 <div class="checks" id="nevents"></div>
+<div class="row" style="margin-top:8px"><div><label title="Once a day: average hashrate, shares, best share, energy and cost, the hottest chip and how many entries the History got. Switch it on with Daily report above.">Daily report at</label><select id="nrephour"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div><div></div></div>
 <p class="note">Saved tokens stay hidden; leave a field empty to keep it. Telegram: make a bot with @BotFather, send it a message, then use your chat id.</p>
 <div class="btns"><button class="btn" onclick="saveNotify()">Save</button><button class="btn alt" onclick="act('/api/notify')">Send test</button><button class="btn alt" onclick="clearNotify()">Remove all</button></div></div>
 </div>
@@ -618,11 +629,15 @@ a.querySelector('.x').addEventListener('click',e=>{e.preventDefault();e.stopProp
 const SRC='https://github.com/IsSasoriDev/AxeForge';
 function tab(t){cur=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t==t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==t));$('title').textContent=titles[t];history.replaceState(null,'','#'+t);
- if(t=='display'){shot();drawCanvas()}if(t=='system'){pollLogs();pollSelftest();loadOtp()}if(t=='swarm')loadSwarm();if(t=='pools')loadScores()}
+ if(t=='display'){shot();drawCanvas()}if(t=='system'){pollLogs();pollSelftest();loadOtp();loadInc()}if(t=='swarm')loadSwarm();if(t=='pools')loadScores()}
 document.querySelectorAll('nav button[data-t]').forEach(b=>{b.onclick=()=>tab(b.dataset.t);b.title=titles[b.dataset.t]});
 function navRail(){const r=document.documentElement.dataset.nav!='rail';document.documentElement.dataset.nav=r?'rail':'';try{localStorage.setItem('af-nav',r?'rail':'')}catch(e){}$('navtog').title=r?'Expand menu':'Collapse menu'}
 if(document.documentElement.dataset.nav=='rail')$('navtog').title='Expand menu';
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3500)}
+async function loadInc(){try{const a=await(await fetch('/api/incidents')).json();const el=$('inc');
+ if(!a.length){el.innerHTML='<div>--</div><div>Nothing recorded yet</div>';return}
+ el.innerHTML=a.map(e=>`<div>${e.t?new Date(e.t*1000).toLocaleString([],{dateStyle:'short',timeStyle:'short'}):'boot + '+dur(e.up)}</div><div><span class="tag">${esc(e.kind)}</span> ${esc(e.text)}</div>`).join('')}catch(e){}}
+async function clearInc(){if(!confirm('Clear the history?'))return;await act('/api/incidents/clear');loadInc()}
 async function act(u,body){try{const r=await fetch(u,{method:'POST',body:body||''});const x=await r.text();toast(x);return x}catch(e){toast('Request failed')}}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const hr=g=>g>=1000?[(g/1000).toFixed(2),'TH/s']:[g.toFixed(0),'GH/s'];
@@ -740,7 +755,7 @@ async function tick(){try{S=await (await fetch('/api/status')).json()}catch(e){r
  $('nip').textContent=S.ip||'--';$('ethrow').style.display=$('ethnote').style.display=S.eth?.present?'':'none';$('neth').textContent=S.eth?.up?'connected · '+S.eth.ip:'adapter fitted, no cable';$('hostin').placeholder=S.hostname?S.hostname+' (automatic)':'automatic';$('nrssi').innerHTML=S.rssi?wifiSig(S.rssi):'--';$('npmf').textContent=S.pmf===undefined?'--':S.pmf?'yes (802.11w)':'no, the router doesn\'t offer them';
  $('sboard').textContent=S.board||'--';$('sver').textContent='AxeForge '+S.version;$('schips').textContent=S.chipsDetected+' × '+(S.asicModel||'BM1370');$('svin').textContent=S.vin.toFixed(2)+' V';
  const ps=S.psu;$('spsu').innerHTML=!ps||ps.level=='unknown'?'measuring…':`<span style="color:${ps.level=='ok'?'var(--green)':ps.level=='weak'?'var(--orange)':'var(--red)'}">${ps.level}</span> · ${ps.load.toFixed(2)} V at ${ps.watts.toFixed(0)} W (${ps.sag.toFixed(1)}% below ${ps.nominal} V)`+(ps.mohm>0?` · ~${ps.mohm.toFixed(0)} mΩ`:'');
- $('otabox').style.display=S.otaPending?'':'none';$('cwrow').style.display=S.asicCount>1?'':'none';priceLive(S.price);energyLive(S.energy);dustLive(S.dust);
+ $('otabox').style.display=S.otaPending?'':'none';$('cwrow').style.display=S.asicCount>1?'':'none';priceLive(S.price);{const q=$('quietst');q.textContent=S.quiet?'on now':document.querySelector('[name=quieton]').checked?'waiting':'off';q.style.color=S.quiet?'var(--cyan)':''}energyLive(S.energy);dustLive(S.dust);
  $('svout').textContent=S.vout.toFixed(3)+' V · '+S.iout.toFixed(1)+' A';$('sfan2').textContent=S.fan2Rpm+' rpm';$('sheap').textContent=(S.freeHeap/1024|0)+' kB';$('sup').textContent=dur(S.uptime)+(S.resetReason?' (last reset: '+S.resetReason+')':'');
  if(navv!==S.ip+S.version){navv=S.ip+S.version;
   // release builds link to their tag's source, local and dev builds to the repo
@@ -1059,13 +1074,13 @@ async function pollSelftest(){clearTimeout(stTimer);let r;try{r=await (await fet
  $('stbtn').disabled=r.running;if(r.running)stTimer=setTimeout(pollSelftest,2000)}
 
 /* ---------------- notifications */
-const NEV=[[1,'Block found'],[2,'New best share'],[4,'Faults and power cuts'],[8,'No pool for 5 minutes'],[16,'Miner started'],[32,'Time to clean the heatsink']];
+const NEV=[[1,'Block found'],[2,'New best share'],[4,'Faults and power cuts'],[8,'No pool for 5 minutes'],[16,'Miner started'],[32,'Time to clean the heatsink'],[64,'Daily report']];
 function notifyForm(){$('nevents').innerHTML=NEV.map(([b,n])=>`<label><input type="checkbox" data-b="${b}" ${cfg.notify&b?'checked':''}>${n}</label>`).join('');
  $('ndiscord').value='';$('ndiscord').placeholder=cfg.discordSet?'saved (hidden), paste a new one to replace':'https://discord.com/api/webhooks/...';
- $('ntgtoken').value='';$('ntgtoken').placeholder=cfg.tgSet?'saved (hidden)':'123456789:AA...';$('ntgchat').value=cfg.tgchat||''}
+ $('ntgtoken').value='';$('ntgtoken').placeholder=cfg.tgSet?'saved (hidden)':'123456789:AA...';$('ntgchat').value=cfg.tgchat||'';$('nrephour').value=cfg.rephour??8}
 async function saveNotify(){const box=document.querySelectorAll('#nevents input');let n=0;box.forEach(e=>{if(e.checked)n|=+e.dataset.b});
  // no switches drawn (the settings didn't load): leave the saved events alone (#91)
- const body={discord:$('ndiscord').value.trim(),tgtoken:$('ntgtoken').value.trim(),tgchat:$('ntgchat').value.trim()};if(box.length)body.notify=n;
+ const body={discord:$('ndiscord').value.trim(),tgtoken:$('ntgtoken').value.trim(),tgchat:$('ntgchat').value.trim(),rephour:+$('nrephour').value};if(box.length)body.notify=n;
  if(box.length&&!n&&!confirm('Every event is switched off: only test messages will be sent. Save anyway?'))return;
  await act('/api/settings',JSON.stringify(body));loadCfg()}
 async function clearNotify(){if(!confirm('Remove the Discord webhook and the Telegram bot?'))return;await act('/api/settings',JSON.stringify({notifyClear:true}));loadCfg()}

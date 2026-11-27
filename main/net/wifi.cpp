@@ -30,6 +30,11 @@ static const char *TAG = "wifi";
 
 static volatile bool s_connected = false;
 static volatile bool s_setup = false;
+// No Wi-Fi saved and the cable in: the radio has nothing to do, and left on it
+// logs "Haven't to connect to a suitable AP now!" twice every 2 s (a BS-1 on
+// Ethernet). It is switched off then, and back on when the cable goes or a scan
+// for the Wi-Fi form needs it.
+static bool s_radio_off = false;
 static int s_retries = 0;
 static esp_timer_handle_t s_reconnect_timer;
 
@@ -282,6 +287,15 @@ static void follow_steering(bool on)
     ESP_LOGI(TAG, "%s the network's requests to change radio", on ? "following" : "Ethernet up: ignoring");
 }
 
+static void radio_on()
+{
+    if (!s_radio_off) return;
+    s_radio_off = false;
+    esp_wifi_start();
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    ESP_LOGI(TAG, "radio back on");
+}
+
 void eth_changed()
 {
     follow_steering(!eth::up());
@@ -293,8 +307,16 @@ void eth_changed()
             if (g_state.status == SysStatus::SetupAP) g_state.status = SysStatus::Connecting;
             ESP_LOGI(TAG, "setup network closed: reachable over Ethernet");
         }
+        if (!s_setup && !s_setup_starting && !settings::get().wifi_ssid[0] && !s_radio_off) {
+            esp_timer_stop(s_reconnect_timer);
+            if (esp_wifi_stop() == ESP_OK) {
+                s_radio_off = true;
+                ESP_LOGI(TAG, "no Wi-Fi saved and Ethernet up: radio off");
+            }
+        }
     } else if (!s_connected) {
         g_state.ip[0] = 0;
+        radio_on();
         if (!settings::get().wifi_ssid[0]) start_setup_ap();
     }
 }
@@ -302,6 +324,7 @@ void eth_changed()
 cJSON *scan()
 {
     cJSON *a = cJSON_CreateArray();
+    radio_on();  // Ethernet-only miners switch it off; the Wi-Fi form needs it
     wifi_scan_config_t sc = {};
     sc.show_hidden = false;
     if (esp_wifi_scan_start(&sc, true) != ESP_OK) return a;
