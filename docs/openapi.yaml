@@ -93,7 +93,6 @@ components:
         quietscr: {type: integer, description: 'screen brightness cap in quiet hours, %, 0 = off'}
         rephour: {type: integer, description: 'local hour of the daily report (notify bit 64)'}
         solaron: {type: boolean, description: solar surplus mode}
-        solarurl: {type: string, description: 'URL returning JSON with the grid export in W (write only; empty keeps the saved one)'}
         solarpath: {type: string, description: dotted path to the watts in that JSON}
         solarinv: {type: boolean, description: the meter reports import as positive}
         solarfull: {type: integer, description: 'surplus in W for full power, 0 = the board power limit'}
@@ -106,7 +105,6 @@ components:
         mqtton: {type: boolean, description: Home Assistant over MQTT}
         mqtturi: {type: string, description: 'mqtt://host:1883 or mqtts://host:8883'}
         mqttuser: {type: string}
-        mqttpass: {type: string, description: write only; empty keeps the saved one}
         mqttpre: {type: string, description: 'discovery prefix, default homeassistant'}
   responses:
     Text:
@@ -265,6 +263,33 @@ paths:
                       pool: {type: integer, description: pool reconnects after unanswered shares or no new work}
                       last: {type: string, description: the last thing a watchdog acted on, for people}
                   quiet: {type: boolean, description: quiet hours are on now}
+                  poolAuto: {type: integer, description: 'failover auto-pick: the pool it mines on (0-based), -1 = off or none yet'}
+                  throttle:
+                    type: object
+                    description: what holds the clock below the normal point now (quiet hours, solar, heater; the lowest wins)
+                    properties:
+                      pct: {type: integer, description: 'of the normal clock, 100 = not throttled'}
+                      why: {type: string, description: 'Quiet hours, Solar or Heater; empty when not throttled'}
+                      heater: {type: integer, description: 'heater mode''s share alone, %'}
+                  solar:
+                    type: object
+                    description: solar surplus mode
+                    properties:
+                      'on': {type: boolean}
+                      export: {type: number, description: 'W sent to the grid (negative: drawn from it); left out until read'}
+                      available: {type: number, description: 'export plus what the miner draws now, W; left out until read'}
+                      full: {type: number, description: surplus needed for full power, W}
+                      state: {type: string, enum: ['off', full, reduced, paused]}
+                      age: {type: number, description: 'seconds since the last reading, -1 = none'}
+                      error: {type: string}
+                  mqtt:
+                    type: object
+                    description: Home Assistant over MQTT
+                    properties:
+                      'on': {type: boolean}
+                      connected: {type: boolean}
+                      topic: {type: string, description: 'axeforge/<hostname>'}
+                      error: {type: string}
                   psu:
                     type: object
                     description: the supply check
@@ -459,6 +484,8 @@ paths:
                     properties:
                       chipClock: {type: boolean, description: the chips take a clock of their own (per-chip trimming possible)}
                       priceurlSet: {type: boolean, description: a price URL is saved (it may hold a token, so it is never sent back)}
+                      solarurlSet: {type: boolean, description: a solar URL is saved (it may hold a token, so it is never sent back)}
+                      mqttpassSet: {type: boolean, description: an MQTT password is saved (never sent back)}
                       jobmsDefault: {type: integer, description: what jobms 0 means on this board}
                       vrSupported: {type: boolean, description: vrhz has an effect on this board}
                       discordSet: {type: boolean}
@@ -512,6 +539,8 @@ paths:
                     discord: {type: string, description: Discord webhook URL}
                     tgtoken: {type: string, description: Telegram bot token}
                     priceurl: {type: string, description: your own price URL (pricesrc 1)}
+                    solarurl: {type: string, description: 'URL returning JSON with the grid export in W; empty keeps the saved one'}
+                    mqttpass: {type: string, description: MQTT broker password; empty keeps the saved one}
                     notifyClear: {type: boolean, description: clear the notification list}
                     overclock: {type: boolean, description: 'true needs confirm as well, and a board with overclock.available; false always works'}
                     confirm: {type: string, enum: [OVERCLOCK]}
