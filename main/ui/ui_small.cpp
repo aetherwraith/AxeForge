@@ -167,6 +167,8 @@ static void build_header(lv_obj_t *scr)
     lv_obj_align(logo, LV_ALIGN_LEFT_MID, 6, 0);
     s_status_dot = box(h, 104, 8, 7, 7, C_GREEN, 4);
     s_status = label(h, &lv_font_montserrat_12, C_GREEN, "");
+    lv_obj_set_width(s_status, 78);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
     lv_obj_align(s_status, LV_ALIGN_LEFT_MID, 115, 0);
     s_hdr_right = label(h, &lv_font_montserrat_12, C_DIM, "");
     lv_obj_align(s_hdr_right, LV_ALIGN_RIGHT_MID, -6, 0);

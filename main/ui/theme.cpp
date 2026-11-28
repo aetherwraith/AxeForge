@@ -159,25 +159,30 @@ static void remap_codes(char *s)
 
 void set_text(lv_obj_t *label, const char *text)
 {
-    if (current() == FORGE || !text || !strchr(text, '#')) {
-        lv_label_set_text(label, text);
+    if (!label || !text) return;
+    if (current() == FORGE || !strchr(text, '#')) {
+        const char *cur = lv_label_get_text(label);
+        if (!cur || strcmp(cur, text) != 0) lv_label_set_text(label, text);
         return;
     }
     char buf[640];
     snprintf(buf, sizeof(buf), "%s", text);
     remap_codes(buf);
-    lv_label_set_text(label, buf);
+    const char *cur = lv_label_get_text(label);
+    if (!cur || strcmp(cur, buf) != 0) lv_label_set_text(label, buf);
 }
 
 void set_text_fmt(lv_obj_t *label, const char *fmt, ...)
 {
+    if (!label) return;
     char buf[640];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     if (current() != FORGE && strchr(buf, '#')) remap_codes(buf);
-    lv_label_set_text(label, buf);
+    const char *cur = lv_label_get_text(label);
+    if (!cur || strcmp(cur, buf) != 0) lv_label_set_text(label, buf);
 }
 
 lv_coord_t shadow(lv_coord_t width) { return paper() ? 0 : width; }

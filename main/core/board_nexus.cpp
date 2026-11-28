@@ -140,6 +140,7 @@ Error power_up(uint16_t freq, uint16_t mv)
     gpio_set_level(PIN_VR_EN, 1);
     tps53647::set_vout(init_mv / 1000.0f);
     s_mv = init_mv;
+    g_state.core_mv = init_mv;
     s_powered = true;
     vTaskDelay(pdMS_TO_TICKS(500));
 

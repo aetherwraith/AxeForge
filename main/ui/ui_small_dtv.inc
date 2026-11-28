@@ -62,6 +62,8 @@ static void dtv_build_frame(lv_obj_t *scr)
     lv_obj_set_pos(logo, D_X0, 2);
     s_status_dot = box(scr, D_X0 + 72, 10, 6, 6, C_GREEN, 3);
     s_status = label(scr, &lv_font_montserrat_12, C_GREEN, "");
+    lv_obj_set_width(s_status, 80);
+    lv_label_set_long_mode(s_status, LV_LABEL_LONG_DOT);
     lv_obj_set_pos(s_status, D_X0 + 82, 6);
     s_hdr_right = label(scr, &lv_font_montserrat_12, lv_color_hex(D_DIM), "");
     lv_obj_align(s_hdr_right, LV_ALIGN_TOP_RIGHT, -5, 6);

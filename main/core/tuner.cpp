@@ -61,6 +61,7 @@ struct VfPoint {
 #define MAX_VF_POINTS 16
 static VfPoint s_vf[MAX_VF_POINTS];
 static int s_vf_n = 0;
+static portMUX_TYPE s_vf_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_sweep_req = false;
 static volatile bool s_sweeping = false;
 static volatile bool s_vf_dirty = false;
@@ -70,7 +71,7 @@ static void load_profile()
     nvs_handle_t h;
     if (nvs_open("axeforge", NVS_READONLY, &h) != ESP_OK) return;
     size_t sz = sizeof(s_vf);
-    if (nvs_get_blob(h, "vfprof", s_vf, &sz) == ESP_OK && sz % sizeof(VfPoint) == 0)
+    if (nvs_get_blob(h, "vfprof", s_vf, &sz) == ESP_OK && sz > 0 && sz <= sizeof(s_vf) && sz % sizeof(VfPoint) == 0)
         s_vf_n = (int) (sz / sizeof(VfPoint));
     nvs_close(h);
 }
@@ -604,6 +605,7 @@ static void tuner_task(void *)
         }
         was_pct = 100;
         if (!cfg.autotune) {
+            s_sweep_req = false;
             uint16_t want = s_hold && cfg.freq_mhz > s_hold ? s_hold : cfg.freq_mhz;
             g_state.tuner.phase = TunerPhase::Off;
             snprintf(g_state.tuner.note, sizeof(g_state.tuner.note), "Manual: %u MHz @ %u mV", cfg.freq_mhz, cfg.core_mv);
@@ -629,12 +631,13 @@ static void tuner_task(void *)
         if (s_sweep_req) {
             s_sweep_req = false;
             s_sweeping = true;
-            s_vf_n = 0;
+            VfPoint tmp[MAX_VF_POINTS];
+            int tmp_n = 0;
             g_state.tuner.phase = TunerPhase::StepUp;
             const uint16_t f_lo = board::clamp_freq(0), f_hi = gates::max_freq();
             const uint16_t step = FREQ_STEP * 4;
             uint16_t mv = board::clamp_mv(cfg.core_mv);
-            for (uint16_t f = f_lo; f <= f_hi && s_vf_n < MAX_VF_POINTS && !s_restart; f += step) {
+            for (uint16_t f = f_lo; f <= f_hi && tmp_n < MAX_VF_POINTS && !s_restart; f += step) {
                 if (psu::state().level == psu::Level::Bad) break;
                 note("V/F sweep: %.0f MHz @ %.0f mV", (float) f, (float) mv);
                 apply(f, mv);
@@ -647,29 +650,34 @@ static void tuner_task(void *)
                 if (r.verdict == Verdict::Aborted) break;
                 if (r.ghs > 1.0f && r.pavg > 0.1f && r.err <= 3.0f) {
                     float jth = r.pavg / (r.ghs / 1000.0f);
-                    // Keep Pareto frontier: strictly better hashrate than previous points
-                    if (s_vf_n == 0 || r.ghs > s_vf[s_vf_n - 1].ghs)
-                        s_vf[s_vf_n++] = {f, mv, r.ghs, r.pavg, jth, r.err};
+                    if (tmp_n == 0 || r.ghs > tmp[tmp_n - 1].ghs)
+                        tmp[tmp_n++] = {f, mv, r.ghs, r.pavg, jth, r.err};
                 }
                 if (r.verdict == Verdict::Thermal || r.verdict == Verdict::Power) break;
             }
-            s_vf_dirty = true;
             s_sweeping = false;
-            if (s_vf_n > 0) {
-                int best_i = s_vf_n - 1;
+            if (tmp_n > 0) {
+                portENTER_CRITICAL(&s_vf_mux);
+                memcpy(s_vf, tmp, (size_t) tmp_n * sizeof(VfPoint));
+                s_vf_n = tmp_n;
+                portEXIT_CRITICAL(&s_vf_mux);
+                s_vf_dirty = true;
+                int best_i = tmp_n - 1;
                 if (cfg.tune_goal == GOAL_EFFICIENCY) {
-                    for (int i = 0; i < s_vf_n; i++)
-                        if (s_vf[i].jth < s_vf[best_i].jth) best_i = i;
+                    for (int i = 0; i < tmp_n; i++)
+                        if (tmp[i].jth < tmp[best_i].jth) best_i = i;
                 } else if (cfg.tune_goal == GOAL_POWER_CAP && cfg.power_cap_w > 0) {
                     best_i = 0;
-                    for (int i = 0; i < s_vf_n; i++)
-                        if (s_vf[i].watts <= cfg.power_cap_w && s_vf[i].ghs > s_vf[best_i].ghs) best_i = i;
+                    for (int i = 0; i < tmp_n; i++)
+                        if (tmp[i].watts <= cfg.power_cap_w && tmp[i].ghs > tmp[best_i].ghs) best_i = i;
                 }
-                apply(s_vf[best_i].freq, s_vf[best_i].mv);
-                lock_point(s_vf[best_i].freq, s_vf[best_i].mv, s_vf[best_i].ghs);
-                note("V/F sweep done: %.0f MHz @ %.0f mV", (float) s_vf[best_i].freq, (float) s_vf[best_i].mv);
+                apply(tmp[best_i].freq, tmp[best_i].mv);
+                lock_point(tmp[best_i].freq, tmp[best_i].mv, tmp[best_i].ghs);
+                note("V/F sweep done: %.0f MHz @ %.0f mV", (float) tmp[best_i].freq, (float) tmp[best_i].mv);
+                g_state.tuner.phase = TunerPhase::Locked;
+            } else {
+                note("V/F sweep aborted");
             }
-            g_state.tuner.phase = TunerPhase::Locked;
             continue;
         }
 
@@ -805,39 +813,57 @@ void flush_profile()
 {
     if (!s_vf_dirty) return;
     s_vf_dirty = false;
+    VfPoint snap[MAX_VF_POINTS];
+    int n = 0;
+    portENTER_CRITICAL(&s_vf_mux);
+    n = s_vf_n;
+    memcpy(snap, s_vf, (size_t) n * sizeof(VfPoint));
+    portEXIT_CRITICAL(&s_vf_mux);
     nvs_handle_t h;
     if (nvs_open("axeforge", NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "vfprof", s_vf, (size_t) s_vf_n * sizeof(VfPoint));
+    nvs_set_blob(h, "vfprof", snap, (size_t) n * sizeof(VfPoint));
     nvs_commit(h);
     nvs_close(h);
 }
 cJSON *profile_json()
 {
+    VfPoint snap[MAX_VF_POINTS];
+    int n = 0;
+    portENTER_CRITICAL(&s_vf_mux);
+    n = s_vf_n;
+    memcpy(snap, s_vf, (size_t) n * sizeof(VfPoint));
+    portEXIT_CRITICAL(&s_vf_mux);
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "sweeping", s_sweeping || s_sweep_req);
     cJSON *arr = cJSON_AddArrayToObject(r, "points");
-    for (int i = 0; i < s_vf_n; i++) {
+    for (int i = 0; i < n; i++) {
         cJSON *o = cJSON_CreateObject();
-        cJSON_AddNumberToObject(o, "freq", s_vf[i].freq);
-        cJSON_AddNumberToObject(o, "mv", s_vf[i].mv);
-        cJSON_AddNumberToObject(o, "ghs", roundf(s_vf[i].ghs * 10.0f) / 10.0f);
-        cJSON_AddNumberToObject(o, "watts", roundf(s_vf[i].watts * 10.0f) / 10.0f);
-        cJSON_AddNumberToObject(o, "jth", roundf(s_vf[i].jth * 10.0f) / 10.0f);
-        cJSON_AddNumberToObject(o, "err", roundf(s_vf[i].err_pct * 100.0f) / 100.0f);
+        cJSON_AddNumberToObject(o, "freq", snap[i].freq);
+        cJSON_AddNumberToObject(o, "mv", snap[i].mv);
+        cJSON_AddNumberToObject(o, "ghs", roundf(snap[i].ghs * 10.0f) / 10.0f);
+        cJSON_AddNumberToObject(o, "watts", roundf(snap[i].watts * 10.0f) / 10.0f);
+        cJSON_AddNumberToObject(o, "jth", roundf(snap[i].jth * 10.0f) / 10.0f);
+        cJSON_AddNumberToObject(o, "err", roundf(snap[i].err_pct * 100.0f) / 100.0f);
         cJSON_AddItemToArray(arr, o);
     }
     return r;
 }
 bool best_for_watts(float max_w, uint16_t &freq, uint16_t &mv)
 {
+    VfPoint snap[MAX_VF_POINTS];
+    int n = 0;
+    portENTER_CRITICAL(&s_vf_mux);
+    n = s_vf_n;
+    memcpy(snap, s_vf, (size_t) n * sizeof(VfPoint));
+    portEXIT_CRITICAL(&s_vf_mux);
     int best = -1;
-    for (int i = 0; i < s_vf_n; i++) {
-        if (s_vf[i].watts <= max_w && (best < 0 || s_vf[i].ghs > s_vf[best].ghs))
+    for (int i = 0; i < n; i++) {
+        if (snap[i].watts <= max_w && (best < 0 || snap[i].ghs > snap[best].ghs))
             best = i;
     }
     if (best < 0) return false;
-    freq = s_vf[best].freq;
-    mv = s_vf[best].mv;
+    freq = snap[best].freq;
+    mv = snap[best].mv;
     return true;
 }
 

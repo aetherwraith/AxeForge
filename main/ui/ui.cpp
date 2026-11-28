@@ -215,7 +215,7 @@ static void build_header(lv_obj_t *scr)
 
     s_status_pill = lv_obj_create(h);
     lv_obj_remove_style_all(s_status_pill);
-    lv_obj_set_size(s_status_pill, 112, 22);
+    lv_obj_set_size(s_status_pill, 124, 22);
     lv_obj_align(s_status_pill, LV_ALIGN_LEFT_MID, 150, 0);
     lv_obj_set_style_radius(s_status_pill, 11, 0);
     lv_obj_set_style_bg_opa(s_status_pill, LV_OPA_20, 0);
@@ -230,6 +230,8 @@ static void build_header(lv_obj_t *scr)
     lv_obj_set_style_bg_color(s_status_dot, C_GREEN, 0);
     lv_obj_align(s_status_dot, LV_ALIGN_LEFT_MID, 9, 0);
     s_status_lbl = label(s_status_pill, &lv_font_montserrat_12, C_GREEN, "BOOTING");
+    lv_obj_set_width(s_status_lbl, 94);
+    lv_label_set_long_mode(s_status_lbl, LV_LABEL_LONG_DOT);
     lv_obj_align(s_status_lbl, LV_ALIGN_LEFT_MID, 22, 0);
 
     lv_anim_t a;

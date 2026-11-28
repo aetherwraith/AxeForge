@@ -1077,7 +1077,7 @@ static esp_err_t metrics_get(httpd_req_t *req)
     char *b = (char *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!b) return httpd_resp_send_500(req);
     size_t n = 0;
-#define ADD(...) n += snprintf(b + n, n < cap ? cap - n : 0, __VA_ARGS__)
+#define ADD(...) buf_printf(b, cap, n, __VA_ARGS__)
     ADD("axeforge_info{board=\"%s\",version=\"%s\",asic=\"%s\"} 1\n", AF_BOARD_ID, esp_app_get_description()->version, asic::MODEL);
     ADD("axeforge_hashrate_ghs %.1f\naxeforge_expected_ghs %.1f\naxeforge_error_percent %.3f\n", s.hashrate_ghs, s.expected_ghs, s.error_pct);
     ADD("axeforge_power_watts %.2f\naxeforge_input_volts %.3f\naxeforge_core_volts %.3f\naxeforge_core_amps %.2f\n", s.pin, s.vin, s.vout, s.iout);
@@ -1866,10 +1866,12 @@ static void sse_task(void *)
         return;
     }
     while (true) {
+        SseClient snap[2];
         xSemaphoreTake(s_sse_lock, portMAX_DELAY);
-        bool any = s_sse[0].req || s_sse[1].req;
-        if (!any) {
-            xSemaphoreGive(s_sse_lock);
+        snap[0] = s_sse[0];
+        snap[1] = s_sse[1];
+        xSemaphoreGive(s_sse_lock);
+        if (!snap[0].req && !snap[1].req) {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
@@ -1881,27 +1883,31 @@ static void sse_task(void *)
                             (unsigned long) s.uptime_s, s.hashrate_ghs, s.chip_temp_max, s.vr_temp,
                             s.pin, s.fan_pct, (unsigned long) s.shares_accepted, (unsigned long) s.shares_rejected);
         for (int i = 0; i < 2; i++) {
-            httpd_req_t *r = s_sse[i].req;
+            httpd_req_t *r = snap[i].req;
             if (!r) continue;
-            if (httpd_resp_send_chunk(r, status_frame, slen) != ESP_OK) {
-                httpd_req_async_handler_complete(r);
-                s_sse[i].req = nullptr;
-                continue;
+            bool dead = httpd_resp_send_chunk(r, status_frame, slen) != ESP_OK;
+            uint32_t next_since = snap[i].log_since;
+            if (!dead) {
+                uint32_t next = logbuf::read(snap[i].log_since, raw_log, 1500);
+                if (next != snap[i].log_since && raw_log[0]) {
+                    int flen = snprintf(frame, 3072, "event: log\ndata: {\"next\":%lu,\"text\":\"", (unsigned long) next);
+                    flen += (int) json_escape(raw_log, frame + flen, 3072 - flen - 8);
+                    flen += snprintf(frame + flen, 3072 - flen, "\"}\n\n");
+                    if (httpd_resp_send_chunk(r, frame, flen) != ESP_OK) dead = true;
+                    else next_since = next;
+                }
             }
-            uint32_t next = logbuf::read(s_sse[i].log_since, raw_log, 1500);
-            if (next != s_sse[i].log_since && raw_log[0]) {
-                int flen = snprintf(frame, 3072, "event: log\ndata: {\"next\":%lu,\"text\":\"", (unsigned long) next);
-                flen += (int) json_escape(raw_log, frame + flen, 3072 - flen - 8);
-                flen += snprintf(frame + flen, 3072 - flen, "\"}\n\n");
-                if (httpd_resp_send_chunk(r, frame, flen) != ESP_OK) {
+            xSemaphoreTake(s_sse_lock, portMAX_DELAY);
+            if (s_sse[i].req == r) {
+                if (dead) {
                     httpd_req_async_handler_complete(r);
                     s_sse[i].req = nullptr;
                 } else {
-                    s_sse[i].log_since = next;
+                    s_sse[i].log_since = next_since;
                 }
             }
+            xSemaphoreGive(s_sse_lock);
         }
-        xSemaphoreGive(s_sse_lock);
         vTaskDelay(pdMS_TO_TICKS(1500));
     }
 }

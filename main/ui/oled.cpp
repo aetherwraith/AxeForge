@@ -297,10 +297,20 @@ static void oled_task(void *)
     int64_t last_input_ms = esp_timer_get_time() / 1000;
     uint32_t blocks_seen = g_state.blocks_found;
     uint8_t last_scroff = settings::get().screen_off_min;
+    bool last_quiet = false;
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(50));
         since_draw += 50;
         identify_tick();
+        if (g_state.quiet != last_quiet) {
+            last_quiet = g_state.quiet;
+            uint8_t p = settings::get().brightness;
+            if (last_quiet && p > settings::get().quiet_screen_pct) p = settings::get().quiet_screen_pct;
+            if (s_on) {
+                panel_power(p > 0);
+                if (p > 0) panel_contrast(p);
+            }
+        }
         int64_t now_ms = esp_timer_get_time() / 1000;
         bool pressed = gpio_get_level(PIN_BOOT) == 0;
         if (pressed) {
@@ -379,7 +389,11 @@ int width() { return W; }
 int height() { return H; }
 void set_brightness(uint8_t pct)
 {
-    if (s_ok) panel_contrast(pct);
+    if (g_state.quiet && pct > settings::get().quiet_screen_pct) pct = settings::get().quiet_screen_pct;
+    if (s_ok) {
+        panel_power(pct > 0);
+        if (pct > 0) panel_contrast(pct);
+    }
 }
 void set_rotation(bool rotate_180)
 {
@@ -395,7 +409,7 @@ namespace ui {
 void build() {}
 void on_button(int) { s_page_delta = s_page_delta + 1; }
 void on_long_press(int) {}
-void request_page(int delta) { s_page_delta += delta; }
+void request_page(int delta) { s_page_delta = s_page_delta + delta; }
 void request_kind(char) {}
 void reload_pages() {}
 int current_page() { return s_page; }

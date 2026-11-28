@@ -1,5 +1,6 @@
 #include "throttle.h"
 
+#include "freertos/FreeRTOS.h"
 #include "core/quiet.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -22,6 +23,7 @@ uint8_t heater_pct()
     return (uint8_t) (100 - (100 - eco) * (w.temp - cold) / (warm - cold));
 }
 
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static const char *s_why = "";
 
 uint8_t pct()
@@ -39,10 +41,18 @@ uint8_t pct()
     if (h < best) best = h, why = "Heater";
     const uint8_t f = swarm::fleet_clock_pct();
     if (f < best) best = f, why = "Fleet";
+    portENTER_CRITICAL(&s_mux);
     s_why = why;
+    portEXIT_CRITICAL(&s_mux);
     return best;
 }
 
-const char *why() { return s_why; }
+const char *why()
+{
+    portENTER_CRITICAL(&s_mux);
+    const char *w = s_why;
+    portEXIT_CRITICAL(&s_mux);
+    return w;
+}
 
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -109,4 +110,16 @@ inline float json_number(cJSON *v)
         if (end != v->valuestring) return f;
     }
     return __builtin_nanf("");
+}
+
+// Safe appending snprintf that clamps `off` to `cap - 1` on truncation.
+inline void buf_printf(char *buf, size_t cap, size_t &off, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+inline void buf_printf(char *buf, size_t cap, size_t &off, const char *fmt, ...)
+{
+    if (!buf || !cap || off >= cap - 1) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int w = vsnprintf(buf + off, cap - off, fmt, ap);
+    va_end(ap);
+    if (w > 0) off = (off + (size_t) w < cap) ? off + (size_t) w : cap - 1;
 }

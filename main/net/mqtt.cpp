@@ -135,9 +135,11 @@ static void publish_state()
              "\"frequency\":%u,\"vin\":%.2f,\"shares\":%lu,\"best\":%.0f,\"best_session\":%.0f,\"uptime\":%lu,"
              "\"status\":\"%s\",\"quiet_on\":\"%s\",\"heater_on\":\"%s\",\"quiet_now\":%s,"
              "\"throttle_pct\":%u,\"solar_export\":%.0f}",
-             th, isnan(s.pin) ? 0 : s.pin, s.chip_temp_max, s.vr_temp, s.fan_pct,
+             th, isnan(s.pin) ? 0 : s.pin, isnan(s.chip_temp_max) ? 0 : s.chip_temp_max,
+             isnan(s.vr_temp) ? 0 : s.vr_temp, s.fan_pct,
              th > 0.01f && !isnan(s.pin) ? s.pin / th : 0, s.freq_mhz, isnan(s.vin) ? 0 : s.vin,
-             (unsigned long) s.shares_accepted, s.best_diff, s.session_best, (unsigned long) s.uptime_s,
+             (unsigned long) s.shares_accepted, isnan(s.best_diff) ? 0 : s.best_diff,
+             isnan(s.session_best) ? 0 : s.session_best, (unsigned long) s.uptime_s,
              status_name(s.status), c.quiet_on ? "ON" : "OFF", c.heater_on ? "ON" : "OFF", s.quiet ? "true" : "false",
              throttle::pct(), isnan(sx) ? 0.0f : roundf(sx));
     topic(t, sizeof(t), "state");
@@ -191,6 +193,11 @@ static void on_event(void *, esp_event_base_t, int32_t id, void *data)
 static void stop_client()
 {
     if (!s_client) return;
+    if (s_connected) {
+        char t[64];
+        topic(t, sizeof(t), "avail");
+        esp_mqtt_client_publish(s_client, t, "offline", 0, 1, 1);
+    }
     esp_mqtt_client_stop(s_client);
     esp_mqtt_client_destroy(s_client);
     s_client = nullptr;

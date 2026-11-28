@@ -31,3 +31,19 @@ Ideas and enhancements beyond the current feature set:
 
 10. **Persistent Swarm `http::Session` & Embedded UI Polish** *(Implemented)*
     - Reuse persistent `http::Session` connections for Swarm peers, skip the DTV boot splash on `auto_theme` rebuilds, and add change-guarded LVGL text/bar/chart helpers.
+
+---
+
+### Future Enhancements
+11. **Pareto-Optimal Dynamic Throttling**
+    - Use `tuner::best_for_watts()` during `Solar`, `Fleet`, and `sched_power_w` throttling to step both voltage and frequency down together for ~15–30% better J/TH under watt caps.
+12. **I2C Bus Lockup Recovery**
+    - Add a 9-clock SCL recovery sequence in `i2c_bus` on consecutive read failures before `SENSOR_LOSS_S` cuts power.
+13. **RX Frame CRC5 Verification (`bm13xx::receive`)**
+    - Verify incoming `crc5` on ASIC register/nonce frames and track `rx_crc_err` to prevent noisy UART frames from skewing telemetry or triggering false stalls.
+14. **Double-Buffered NVS Blobs & Opportunistic Chip Re-Probing**
+    - A/B CRC32 NVS slots for `af_energy` / `vfprof`, plus periodic re-probing of derated chips when ambient temperatures drop.
+15. **Swarm Peer Auth Token & Non-Blocking Test Endpoints**
+    - Optional fleet `api_token` for `sync` / `bulk OTA` / `actions` on OTP-protected fleets, and non-blocking `solar::test` / `pools::test_connect` off the `httpd` task.
+16. **Interactive V/F SVG Chart & `board_*.cpp` / `settings.cpp` Refactors**
+    - Plot `vfprof` as an interactive SVG curve in Tuning, consolidate shared `board_*.cpp` boilerplate into `board_common.h`, and convert `settings.cpp` NVS load/save to a descriptor table.

@@ -107,7 +107,9 @@ int post(const char *url, const char *body, size_t len, const char *ctype, int t
     return status;
 }
 
-Session::~Session()
+Session::~Session() { reset(); }
+
+void Session::reset()
 {
     if (m_h) {
         esp_http_client_cleanup((esp_http_client_handle_t) m_h);
@@ -117,28 +119,31 @@ Session::~Session()
 
 char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet)
 {
-    esp_http_client_handle_t c = (esp_http_client_handle_t) m_h;
-    if (!c) {
-        c = init_client(url, timeout_ms, true);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        const bool reused = (m_h != nullptr);
+        esp_http_client_handle_t c = (esp_http_client_handle_t) m_h;
         if (!c) {
-            if (!quiet) ESP_LOGW(TAG, "invalid URL: %s", url);
-            return NULL;
+            c = init_client(url, timeout_ms, true);
+            if (!c) {
+                if (!quiet) ESP_LOGW(TAG, "invalid URL: %s", url);
+                return NULL;
+            }
+            esp_http_client_set_header(c, "Accept-Encoding", "identity");
+            m_h = c;
+        } else {
+            esp_http_client_set_url(c, url);
+            esp_http_client_set_timeout_ms(c, timeout_ms);
         }
-        esp_http_client_set_header(c, "Accept-Encoding", "identity");
-        m_h = c;
-    } else {
-        esp_http_client_set_url(c, url);
-        esp_http_client_set_timeout_ms(c, timeout_ms);
+        if (esp_http_client_open(c, 0) == ESP_OK) {
+            char *buf = read_resp(c, url, max_len, quiet);
+            if (!buf) reset();  // non-200 or read error: drop socket so unread body never desyncs next call
+            return buf;
+        }
+        reset();
+        if (!reused) break;  // fresh connection failed: don't retry
     }
-    char *buf = NULL;
-    if (esp_http_client_open(c, 0) == ESP_OK) {
-        buf = read_resp(c, url, max_len, quiet);
-    } else {
-        esp_http_client_cleanup(c);
-        m_h = nullptr;
-        if (!quiet) ESP_LOGW(TAG, "request failed: %.*s", (int) strcspn(url, "?"), url);
-    }
-    return buf;
+    if (!quiet) ESP_LOGW(TAG, "request failed: %.*s", (int) strcspn(url, "?"), url);
+    return NULL;
 }
 
 void ensure_mdns(const char *hostname)

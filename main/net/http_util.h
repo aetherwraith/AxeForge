@@ -18,6 +18,7 @@ inline int post_axeforge(const char *url, const char *body, int timeout_ms = 500
 class Session {
   public:
     ~Session();
+    void reset();
     char *get(const char *url, size_t max_len, int timeout_ms = 8000, bool quiet = false);
   private:
     void *m_h = nullptr;

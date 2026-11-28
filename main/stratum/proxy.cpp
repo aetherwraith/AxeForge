@@ -61,9 +61,31 @@ static bool send_str(int fd, const char *s)
     return true;
 }
 
-static void send_job(ProxyClient &c, const StratumJob &j, const pools::JobInfo &info, bool clean)
+static char *build_notify(const StratumJob &j, bool clean)
 {
-    if (!c.authorized || c.fd < 0) return;
+    char prev_hex[65];
+    work::bin2hex(j.prev_hash_raw, 32, prev_hex);
+    const size_t cap = 2048;
+    char *msg = (char *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!msg) msg = (char *) malloc(cap);
+    if (!msg) return nullptr;
+    size_t n = 0;
+    buf_printf(msg, cap, n, "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",[",
+               j.job_id, prev_hex, j.coinb1 ? j.coinb1 : "", j.coinb2 ? j.coinb2 : "");
+    for (int i = 0; i < j.n_merkle && n + 72 < cap; i++) {
+        char hx[65];
+        work::bin2hex(j.merkle[i], 32, hx);
+        buf_printf(msg, cap, n, "%s\"%s\"", i ? "," : "", hx);
+    }
+    buf_printf(msg, cap, n, "],\"%08lx\",\"%08lx\",\"%08lx\",%s]}\n",
+               (unsigned long) j.version, (unsigned long) j.nbits, (unsigned long) j.ntime,
+               clean ? "true" : "false");
+    return msg;
+}
+
+static void send_job(ProxyClient &c, const char *notify_msg, const pools::JobInfo &info)
+{
+    if (!c.authorized || c.fd < 0 || !notify_msg) return;
     if (c.sent_diff != info.difficulty && info.difficulty > 0) {
         char dmsg[96];
         snprintf(dmsg, sizeof(dmsg), "{\"id\":null,\"method\":\"mining.set_difficulty\",\"params\":[%g]}\n", info.difficulty);
@@ -73,24 +95,7 @@ static void send_job(ProxyClient &c, const StratumJob &j, const pools::JobInfo &
         }
         c.sent_diff = info.difficulty;
     }
-    // Build mining.notify JSON
-    char prev_hex[65];
-    work::bin2hex(j.prev_hash_raw, 32, prev_hex);
-    char *msg = (char *) heap_caps_malloc(2048, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!msg) return;
-    int n = snprintf(msg, 2048, "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",[",
-                     j.job_id, prev_hex, j.coinb1 ? j.coinb1 : "", j.coinb2 ? j.coinb2 : "");
-    for (int i = 0; i < j.n_merkle && n < 1800; i++) {
-        char hx[65];
-        work::bin2hex(j.merkle[i], 32, hx);
-        n += snprintf(msg + n, 2048 - (size_t) n, "%s\"%s\"", i ? "," : "", hx);
-    }
-    snprintf(msg + n, 2048 - (size_t) n, "],\"%08lx\",\"%08lx\",\"%08lx\",%s]}\n",
-             (unsigned long) j.version, (unsigned long) j.nbits, (unsigned long) j.ntime,
-             clean ? "true" : "false");
-    bool ok = send_str(c.fd, msg);
-    free(msg);
-    if (!ok) close_client(c);
+    if (!send_str(c.fd, notify_msg)) close_client(c);
 }
 
 static void handle_line(ProxyClient &c, const char *line, int up_pool, const StratumJob &job, const pools::JobInfo &info, bool have_job)
@@ -103,9 +108,14 @@ static void handle_line(ProxyClient &c, const char *line, int up_pool, const Str
     cJSON *params = cJSON_GetObjectItem(j, "params");
     char resp[256];
     if (method && !strcmp(method, "mining.subscribe")) {
+        if (!have_job || info.en2_len < 2) {
+            snprintf(resp, sizeof(resp), "{\"id\":%ld,\"result\":null,\"error\":[20,\"upstream not ready\",null]}\n", id_val);
+            send_str(c.fd, resp);
+            cJSON_Delete(j);
+            return;
+        }
         c.subscribed = true;
-        // Give each client a unique 1-byte extranonce1 suffix (preserving upstream en2_len - 1)
-        int en2_len = info.en2_len > 1 ? info.en2_len - 1 : 4;
+        int en2_len = info.en2_len - 1;
         char en1[72];
         snprintf(en1, sizeof(en1), "%sa%x", info.en1, (unsigned) (c.idx & 0x0f));
         snprintf(resp, sizeof(resp),
@@ -116,7 +126,11 @@ static void handle_line(ProxyClient &c, const char *line, int up_pool, const Str
         c.authorized = true;
         snprintf(resp, sizeof(resp), "{\"id\":%ld,\"result\":true,\"error\":null}\n", id_val);
         send_str(c.fd, resp);
-        if (have_job) send_job(c, job, info, true);
+        if (have_job) {
+            char *notify_msg = build_notify(job, true);
+            send_job(c, notify_msg, info);
+            free(notify_msg);
+        }
     } else if (method && !strcmp(method, "mining.configure")) {
         snprintf(resp, sizeof(resp), "{\"id\":%ld,\"result\":{\"version-rolling\":true,\"version-rolling.mask\":\"%08lx\"},\"error\":null}\n",
                  id_val, (unsigned long) (info.version_mask ? info.version_mask : 0x1fffe000));
@@ -180,11 +194,19 @@ static void proxy_task(void *)
         int p = pools::active_pool();
         if (p >= 0 && (p != cur_pool || pools::generation(p) != cur_gen)) {
             uint32_t gen = cur_gen;
-            if (pools::fetch_job(p, cur_job, cur_info, &gen)) {
+            StratumJob next_job = {};
+            pools::JobInfo next_info = {};
+            if (pools::fetch_job(p, next_job, next_info, &gen)) {
+                free(cur_job.coinb1);
+                free(cur_job.coinb2);
+                cur_job = next_job;
+                cur_info = next_info;
                 cur_pool = p;
                 cur_gen = gen;
                 have_job = true;
-                for (auto &c : s_clients) send_job(c, cur_job, cur_info, cur_job.clean);
+                char *notify_msg = build_notify(cur_job, cur_job.clean);
+                for (auto &c : s_clients) send_job(c, notify_msg, cur_info);
+                free(notify_msg);
             }
         }
         fd_set rfds;

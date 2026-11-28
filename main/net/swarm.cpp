@@ -182,11 +182,12 @@ static http::Session &peer_sess(const char *ip)
     static struct {
         char ip[16];
         http::Session hs;
-    } s_cache[MAX_PEERS];
+    } s_cache[6];
     static int s_rr = 0;
     for (auto &c : s_cache)
         if (strcmp(c.ip, ip) == 0) return c.hs;
-    int idx = s_rr++ % MAX_PEERS;
+    int idx = s_rr++ % 6;
+    s_cache[idx].hs.reset();
     snprintf(s_cache[idx].ip, sizeof(s_cache[idx].ip), "%s", ip);
     return s_cache[idx].hs;
 }
@@ -683,9 +684,15 @@ uint8_t fleet_clock_pct()
         }
     }
     uint8_t cap = 100;
-    if (c.fleet_temp_c > 0 && max_t >= c.fleet_temp_c)
-        cap = (g_state.chip_temp_max >= max_t - 0.5f) ? 70 : 85;
-    if (c.fleet_budget_w > 0 && total_w > c.fleet_budget_w && (!peers_online || worse_or_eq >= peers_online / 2)) {
+    static bool s_fleet_hot = false;
+    if (c.fleet_temp_c > 0) {
+        if (max_t >= c.fleet_temp_c) s_fleet_hot = true;
+        else if (max_t <= c.fleet_temp_c - 2.0f) s_fleet_hot = false;
+        if (s_fleet_hot && g_state.chip_temp_max >= max_t - 0.5f) cap = 70;
+    } else {
+        s_fleet_hot = false;
+    }
+    if (c.fleet_budget_w > 0 && total_w > c.fleet_budget_w && (!peers_online || worse_or_eq >= (peers_online + 1) / 2)) {
         uint8_t p = (uint8_t) (100.0f * c.fleet_budget_w / total_w);
         if (p < 50) p = 50;
         if (p > 95) p = 95;

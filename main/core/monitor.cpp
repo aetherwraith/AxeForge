@@ -286,6 +286,7 @@ static void monitor_task(void *)
                 }
                 g_state.fan_duty[i] = d;
             }
+            if (!board::is_powered()) s_last_duty[0] = s_last_duty[1] = 255;
             g_state.fan_pct = (uint8_t) duty[0];
 
             // ---- hard limits: these cut power, no questions asked ----
@@ -421,6 +422,7 @@ static void monitor_task(void *)
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
+                g_state.fan_duty[0] = g_state.fan_duty[1] = 255;  // shutdown forced 100%; force next loop to re-apply
                 g_state.status = SysStatus::Paused;
                 continue;
             }
