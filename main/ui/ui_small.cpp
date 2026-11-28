@@ -46,14 +46,17 @@ LV_FONT_DECLARE(lv_font_montserrat_28);
 LV_FONT_DECLARE(font_clock_110);
 
 // page letters shared with the 3.5" UI; the custom pages (u, v) need the big screen
-static const char KINDS[] = "dcbpxs";
-#define NUM_KINDS 6
+static const char KINDS[] = "dcbpxshrl";
+#define NUM_KINDS 9
 #define K_DASH 0
 #define K_CLOCK 1
 #define K_BLOCKS 2
 #define K_POOL 3
 #define K_CHIPS 4
 #define K_SYSTEM 5
+#define K_HIST 6
+#define K_PRICE 7
+#define K_LOTTO 8
 
 static lv_obj_t *s_pages[NUM_KINDS], *s_dots[NUM_KINDS];
 static int s_order[NUM_KINDS], s_order_n = 0, s_page = 0;
@@ -162,6 +165,11 @@ static lv_obj_t *new_page(lv_obj_t *scr)
     return p;
 }
 
+#define XF_BIG (&lv_font_montserrat_28)
+#define XF_MID (&lv_font_montserrat_20)
+#define XF_SMALL (&lv_font_montserrat_12)
+#define X_HIST_LINES 7
+#include "ui/extras.inc"  // History, price and lottery pages, the celebration
 #include "ui_small_dtv.inc"  // the DTV theme's own pages
 
 // ------------------------------------------------------------------ build
@@ -607,6 +615,12 @@ static void refresh_cb(lv_timer_t *)
     case K_CHIPS: refresh_chips(); break;
     case K_SYSTEM: refresh_system(); break;
     }
+    switch (s_order[s_page]) {  // the same in every theme
+    case K_HIST: x_refresh_history(); break;
+    case K_PRICE: x_refresh_price(); break;
+    case K_LOTTO: x_refresh_lottery(); break;
+    }
+    x_celebrate_tick();
     uint8_t rot = settings::get().page_rotate_s;
     uint32_t now = lv_tick_get();
     if (rot && now - s_last_input_ms > 60000 && now - s_page_since_ms > rot * 1000u && !g_state.ap_ssid[0]) {
@@ -639,6 +653,9 @@ void build()
         build_pool(s_pages[K_POOL]);
         build_chips(s_pages[K_CHIPS]);
         build_system(s_pages[K_SYSTEM]);
+        x_build_history(s_pages[K_HIST]);
+        x_build_price(s_pages[K_PRICE]);
+        x_build_lottery(s_pages[K_LOTTO]);
         for (int i = 0; i < NUM_KINDS; i++) s_dots[i] = box(scr, 0, H - 6, 4, 4, C_TRACK, 2);
 
         s_banner = box(scr, 0, HDR, W, 22, C_RED, 0);

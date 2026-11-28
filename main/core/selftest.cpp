@@ -67,19 +67,31 @@ static void task(void *)
     if (s.chips_detected == AF_NUM_ASICS) set(2, St::Pass, "%d of %d %s answered", s.chips_detected, AF_NUM_ASICS, asic::MODEL);
     else set(2, St::Fail, "%d of %d %s answered", s.chips_detected, AF_NUM_ASICS, asic::MODEL);
 
-    // 4 fans: a connected header must be turning
+    // 4 fans: a connected header must be turning. Judged at full speed: at a low
+    // duty some fans stop reporting their speed (a BS-1's read 0 rpm at 20 %
+    // while it turned), so the monitor runs both at 100 % for a few seconds.
+    set(3, St::Run, "running both fans at full speed");
+    g_state.fan_test_until = g_state.uptime_s + 9;
+    vTaskDelay(pdMS_TO_TICKS(6000));  // spin-up, and a fresh tach reading
+    uint16_t best[2] = {0, 0};
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 2; i++)
+            if (s.fan_rpm[i] > best[i]) best[i] = s.fan_rpm[i];
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    g_state.fan_test_until = 0;
     int present = 0, spinning = 0;
     char rpm[40] = "";
     for (int i = 0; i < 2; i++) {
         if (!s.fan_present[i]) continue;
         present++;
-        if (s.fan_rpm[i] > 300) spinning++;
+        if (best[i] > 300) spinning++;
         size_t o = strlen(rpm);
-        snprintf(rpm + o, sizeof(rpm) - o, "%s%u rpm", o ? ", " : "", s.fan_rpm[i]);
+        snprintf(rpm + o, sizeof(rpm) - o, "%s%u rpm", o ? ", " : "", best[i]);
     }
     if (!present) set(3, St::Fail, "no fan has been seen spinning");
     else if (spinning < present) set(3, St::Fail, "a connected fan stopped (%s)", rpm);
-    else set(3, St::Pass, "%d turning: %s", present, rpm);
+    else set(3, St::Pass, "%d turning at full speed: %s", present, rpm);
 
     // 5-7 one minute of mining
     set(4, St::Run, "measuring for %d s", MEASURE_S);

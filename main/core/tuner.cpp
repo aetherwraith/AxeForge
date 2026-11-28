@@ -11,6 +11,8 @@
 #include "asic/bm13xx.h"
 #include "core/board.h"
 #include "core/gates.h"
+#include "core/quiet.h"
+#include "core/throttle.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "mining/miner.h"
@@ -113,7 +115,11 @@ static void note(const char *fmt, float a = 0, float b = 0)
     ESP_LOGI(TAG, "%s", g_state.tuner.note);
 }
 
-static bool should_abort() { return s_restart || !settings::get().autotune || !board::is_powered(); }
+// quiet hours, solar and heater pause the search and the watch; the tuned point stays saved
+static bool should_abort()
+{
+    return s_restart || !settings::get().autotune || !board::is_powered() || throttle::pct() < 100;
+}
 
 // The input power the tuner may use: the board's limit, or the user's cap below it.
 static float power_ceiling()
@@ -477,6 +483,30 @@ static void tuner_task(void *)
             if (seen_freq) s_hold = 0;
             seen_freq = cfg.freq_mhz;
         }
+        static uint8_t was_pct = 100;
+        const uint8_t pct = throttle::pct();
+        if (was_pct < 100 && pct == 100) ESP_LOGI(TAG, "throttle off: back to the normal point");
+        if (pct < 100) {
+            // Quiet hours, solar or heater: the normal clock, cut down, at the
+            // voltage it has now (less clock at the same voltage is always stable).
+            // When it ends, the branches below put the normal point back.
+            if (board::is_powered()) {
+                uint16_t normal = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
+                uint16_t qf = board::clamp_freq(held((uint16_t) (normal * pct / 100)));
+                if (board::freq_mhz() != qf) apply(qf, board::core_mv());
+                if (pct != was_pct) ESP_LOGI(TAG, "%s: %u%% of the clock, %u MHz", throttle::why(), pct, qf);
+                g_state.tuner.phase = cfg.autotune ? TunerPhase::Locked : TunerPhase::Off;
+                if (g_state.quiet)
+                    snprintf(g_state.tuner.note, sizeof(g_state.tuner.note), "%s: %u MHz, fans up to %u%%",
+                             throttle::why(), qf, quiet::fan_cap_pct());
+                else
+                    snprintf(g_state.tuner.note, sizeof(g_state.tuner.note), "%s: %u MHz (%u%%)", throttle::why(), qf, pct);
+            }
+            was_pct = pct;
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        was_pct = 100;
         if (!cfg.autotune) {
             uint16_t want = s_hold && cfg.freq_mhz > s_hold ? s_hold : cfg.freq_mhz;
             g_state.tuner.phase = TunerPhase::Off;

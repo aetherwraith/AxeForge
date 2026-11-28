@@ -29,7 +29,7 @@ static lv_obj_t *d_chip[AF_NUM_ASICS], *d_chip_ghs[AF_NUM_ASICS], *d_chip_t[AF_N
 static lv_obj_t *d_qr, *d_key[5], *d_val[5], *d_ver;
 
 static const char *const D_NAMES[NUM_KINDS] = {"H\nA\nS\nH", "T\nI\nM\nE", "B\nL\nO\nC\nK", "P\nO\nO\nL", "C\nH\nI\nP\nS",
-                                               "S\nY\nS"};
+                                               "S\nY\nS", "L\nO\nG", "B\nT\nC", "L\nU\nC\nK"};
 
 static lv_obj_t *dtv_page(lv_obj_t *scr)
 {
@@ -235,6 +235,9 @@ static void dtv_build(lv_obj_t *scr)
     dtv_build_pool(s_pages[K_POOL]);
     dtv_build_chips(s_pages[K_CHIPS]);
     dtv_build_system(s_pages[K_SYSTEM]);
+    x_build_history(s_pages[K_HIST]);
+    x_build_price(s_pages[K_PRICE]);
+    x_build_lottery(s_pages[K_LOTTO]);
     // page dots stay (load_order places them) but out of sight: the rail numbers pages
     lv_obj_t *hide = box(scr, 0, 0, 1, 1, lv_color_hex(0), 0);
     lv_obj_add_flag(hide, LV_OBJ_FLAG_HIDDEN);

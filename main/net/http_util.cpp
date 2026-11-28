@@ -47,4 +47,26 @@ char *get(const char *url, size_t max_len, int timeout_ms, bool quiet)
     return buf;
 }
 
+int post_axeforge(const char *url, const char *body, int timeout_ms)
+{
+    esp_http_client_config_t cfg = {};
+    cfg.url = url;
+    cfg.method = HTTP_METHOD_POST;
+    cfg.timeout_ms = timeout_ms;
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return -1;
+    esp_http_client_set_header(c, "X-AxeForge", "1");
+    esp_http_client_set_header(c, "Content-Type", "application/json");
+    const int len = body ? (int) strlen(body) : 0;
+    int status = -1;
+    if (esp_http_client_open(c, len) == ESP_OK) {
+        if (len == 0 || esp_http_client_write(c, body, len) == len) {
+            esp_http_client_fetch_headers(c);
+            status = esp_http_client_get_status_code(c);
+        }
+    }
+    esp_http_client_cleanup(c);
+    return status;
+}
+
 } // namespace http

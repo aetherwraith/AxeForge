@@ -32,6 +32,7 @@ extern "C" {
 
 #include "asic/bm13xx.h"
 #include "core/settings.h"
+#include "core/incidents.h"
 #include "core/state.h"
 #include "mining/miner.h"
 #include "net/wifi.h"
@@ -216,9 +217,10 @@ static bool watchdog_reconnect(Pool &p)
 {
     const char *why = pool_stuck(p);
     if (!why) return false;
-    ESP_LOGW(TAG, "[%d] watchdog: %s, reconnecting", p.idx, why);
+    ESP_LOGW(TAG, "pool %d: watchdog: %s, reconnecting", p.idx + 1, why);
     snprintf(g_state.wd_last, sizeof(g_state.wd_last), "pool %d: %s", p.idx + 1, why);
     g_state.wd_pool++;
+    incidents::add(incidents::Pool, "Pool %d reconnected: %s", p.idx + 1, why);
     set_status(p, "Watchdog: %s, reconnecting", why);
     return true;
 }
@@ -245,7 +247,7 @@ static void on_share_result(Pool &p, bool ok, const char *err)
     } else {
         ps.rejected++;
         g_state.shares_rejected++;
-        ESP_LOGW(TAG, "[%d] share rejected: %s", p.idx, err ? err : "?");
+        ESP_LOGW(TAG, "pool %d: share rejected: %s", p.idx + 1, err ? err : "?");
     }
 }
 
@@ -256,7 +258,7 @@ static bool transport_connect(Pool &p, const PoolCfg &cfg)
     if (cfg.proto == PoolProto::V1Tls) esp_transport_ssl_crt_bundle_attach(p.t, esp_crt_bundle_attach);
     if (esp_transport_connect(p.t, cfg.url, cfg.port, 10000) < 0) {
         set_status(p, "Can't connect to %s", cfg.url);
-        ESP_LOGE(TAG, "[%d] connect %s:%u failed", p.idx, cfg.url, cfg.port);
+        ESP_LOGE(TAG, "pool %d: connect %s:%u failed", p.idx + 1, cfg.url, cfg.port);
         esp_transport_destroy(p.t);
         p.t = nullptr;
         return false;
@@ -266,7 +268,7 @@ static bool transport_connect(Pool &p, const PoolCfg &cfg)
     int fd = esp_transport_get_socket(p.t);
     int one = 1;
     if (fd < 0 || setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0)
-        ESP_LOGW(TAG, "[%d] could not set TCP_NODELAY", p.idx);
+        ESP_LOGW(TAG, "pool %d: could not set TCP_NODELAY", p.idx + 1);
     return true;
 }
 
@@ -341,7 +343,7 @@ static void v1_notify(Pool &p, cJSON *params)
     j.ntime = strtoul(f[7], NULL, 16);
     j.clean = cJSON_IsTrue(cJSON_GetArrayItem(params, 8));
     publish(p, j, f[2], f[3]);
-    ESP_LOGI(TAG, "[%d] job %s clean=%d", p.idx, j.job_id, j.clean);
+    ESP_LOGI(TAG, "pool %d: job %s clean=%d", p.idx + 1, j.job_id, j.clean);
 }
 
 static void v1_message(Pool &p, const char *line)
@@ -386,7 +388,7 @@ static void v1_message(Pool &p, const char *line)
                 p.en2_len = en2->valueint;
                 xSemaphoreGive(p.lock);
             } else {
-                ESP_LOGE(TAG, "[%d] pool sent an invalid extranonce (extranonce2 size must be %d-%d bytes)", p.idx,
+                ESP_LOGE(TAG, "pool %d: pool sent an invalid extranonce (extranonce2 size must be %d-%d bytes)", p.idx + 1,
                          EN2_MIN, EN2_MAX);
                 set_status(p, "Pool sent an invalid extranonce");
                 p.bad_subscribe = true;  // the V1 loop drops the connection
@@ -399,7 +401,7 @@ static void v1_message(Pool &p, const char *line)
                 p.chip_ok |= 1u << (rid - ID_CHIP_AUTH_BASE);
                 g_state.pools[p.idx].chip_workers++;
             } else {
-                ESP_LOGW(TAG, "[%d] pool refused the worker for chip %d", p.idx, rid - ID_CHIP_AUTH_BASE + 1);
+                ESP_LOGW(TAG, "pool %d: pool refused the worker for chip %d", p.idx + 1, rid - ID_CHIP_AUTH_BASE + 1);
             }
         } else if (rid >= ID_SUBMIT_BASE) {
             char *err = cJSON_IsTrue(result) ? nullptr : cJSON_PrintUnformatted(cJSON_GetObjectItem(root, "error"));
@@ -458,7 +460,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
         if (ready < 0) break;
         if (ready == 0) {
             if (esp_timer_get_time() - last_rx > IDLE_RECONNECT_S * 1000000LL) {
-                ESP_LOGW(TAG, "[%d] idle too long, reconnecting", p.idx);
+                ESP_LOGW(TAG, "pool %d: idle too long, reconnecting", p.idx + 1);
                 break;
             }
             continue;
@@ -525,7 +527,7 @@ static void v2_publish_ext(Pool &p, sv2_ext_job_t *ej)
     publish(p, j, h1, h2);
     free(h1);
     free(h2);
-    ESP_LOGI(TAG, "[%d] SV2 job %lu", p.idx, (unsigned long) ej->job_id);
+    ESP_LOGI(TAG, "pool %d: SV2 job %lu", p.idx + 1, (unsigned long) ej->job_id);
 }
 
 static void v2_activate(Pool &p, sv2_ext_job_t *ej)
@@ -582,13 +584,13 @@ static void v2_message(Pool &p, uint8_t type, const uint8_t *pl, int len)
         if (sv2_parse_set_extranonce_prefix(pl, len, &channel, pfx, &plen) == 0) {
             // Spec 5.3.10: a prefix addressed to a group channel MUST be ignored.
             if (channel != p.channel_id) {
-                ESP_LOGW(TAG, "[%d] ignoring extranonce prefix for channel %lu (ours is %lu)", p.idx,
+                ESP_LOGW(TAG, "pool %d: ignoring extranonce prefix for channel %lu (ours is %lu)", p.idx + 1,
                          (unsigned long) channel, (unsigned long) p.channel_id);
                 break;
             }
             // prefix + rolled bytes must still fit the 32-byte extranonce
             if (plen + p.ext_size > 32) {
-                ESP_LOGE(TAG, "[%d] pool sent a %u-byte extranonce prefix, too long", p.idx, plen);
+                ESP_LOGE(TAG, "pool %d: pool sent a %u-byte extranonce prefix, too long", p.idx + 1, plen);
                 set_status(p, "Pool sent an invalid extranonce");
                 p.bad_subscribe = true;  // the SV2 loop drops the connection
                 break;
@@ -627,7 +629,7 @@ static void v2_message(Pool &p, uint8_t type, const uint8_t *pl, int len)
         char reason[64] = "";
         if (sv2_parse_close_channel(pl, len, &channel, reason, sizeof(reason)) != 0) break;
         if (channel != p.channel_id && (p.group_id == 0 || channel != p.group_id)) break;
-        ESP_LOGW(TAG, "[%d] pool closed SV2 channel %lu: %s", p.idx, (unsigned long) channel, reason);
+        ESP_LOGW(TAG, "pool %d: pool closed SV2 channel %lu: %s", p.idx + 1, (unsigned long) channel, reason);
         set_status(p, "Channel closed by pool: %s", reason);
         p.channel_closed = true;
         break;
@@ -685,7 +687,7 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
         uint32_t eflags = 0;
         char code[64] = "";
         sv2_parse_setup_connection_error(buf, len, &eflags, code, sizeof(code));
-        ESP_LOGW(TAG, "[%d] SV2 setup refused: %s (flags 0x%lx)", p.idx, code, (unsigned long) eflags);
+        ESP_LOGW(TAG, "pool %d: SV2 setup refused: %s (flags 0x%lx)", p.idx + 1, code, (unsigned long) eflags);
         set_status(p, code[0] ? "SV2 setup refused: %s" : "SV2 setup refused", code);
         goto out;
     }
@@ -699,17 +701,17 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
         uint16_t ver = 0;
         uint32_t sflags = 0;
         if (sv2_parse_setup_connection_success(buf, len, &ver, &sflags) != 0) {
-            ESP_LOGE(TAG, "[%d] SV2 setup reply too short (%d bytes)", p.idx, len);
+            ESP_LOGE(TAG, "pool %d: SV2 setup reply too short (%d bytes)", p.idx + 1, len);
             set_status(p, "SV2 setup reply unreadable");
             goto out;
         }
         if (ver != 2) {
-            ESP_LOGE(TAG, "[%d] pool chose SV2 version %u, we offered 2", p.idx, ver);
+            ESP_LOGE(TAG, "pool %d: pool chose SV2 version %u, we offered 2", p.idx + 1, ver);
             set_status(p, "Pool chose an unsupported SV2 version");
             goto out;
         }
         if (sflags & SV2_SETUP_SUCCESS_FLAGS_REQUIRES_FIXED_VERSION) {
-            ESP_LOGE(TAG, "[%d] pool requires a fixed version (flags 0x%lx), we roll version bits", p.idx,
+            ESP_LOGE(TAG, "pool %d: pool requires a fixed version (flags 0x%lx), we roll version bits", p.idx + 1,
                      (unsigned long) sflags);
             set_status(p, "Pool forbids version rolling");
             goto out;
@@ -718,7 +720,7 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
 
     {
         float hs = nominal_hashrate();
-        ESP_LOGI(TAG, "[%d] SV2 nominal hashrate %.0f GH/s", p.idx, hs / 1e9f);
+        ESP_LOGI(TAG, "pool %d: SV2 nominal hashrate %.0f GH/s", p.idx + 1, hs / 1e9f);
         n = sv2_build_open_extended_mining_channel(buf, SV2_RX_BUF, 1, cfg.user, hs, 6);
     }
     if (n < 0 || !send_frame(p, buf, n) || !v2_recv(p, hdr, buf, &len)) goto out;
@@ -736,7 +738,7 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
             goto out;
         // the miner rolls ext_size bytes after the prefix: 1..16, and both within 32
         if (ext_size < EN2_MIN || ext_size > EN2_MAX || p.ext_prefix_len + ext_size > 32) {
-            ESP_LOGE(TAG, "[%d] pool sent an invalid extranonce size %u (prefix %u)", p.idx, ext_size,
+            ESP_LOGE(TAG, "pool %d: pool sent an invalid extranonce size %u (prefix %u)", p.idx + 1, ext_size,
                      p.ext_prefix_len);
             set_status(p, "Pool sent an invalid extranonce");
             goto out;
@@ -753,7 +755,7 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
     p.lag_have = false;
     g_state.pools[p.idx].diff = shown_diff(p.diff);
     set_status(p, have_key ? "Connected (SV2, verified)" : "Connected (SV2, encrypted)");
-    ESP_LOGI(TAG, "[%d] SV2 channel %lu open, diff %.2f", p.idx, (unsigned long) p.channel_id, p.diff);
+    ESP_LOGI(TAG, "pool %d: SV2 channel %lu open, diff %.2f", p.idx + 1, (unsigned long) p.channel_id, p.diff);
 
     {
         // Same rule as V1: a pool that has sent nothing for this long has stopped
@@ -767,7 +769,7 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
             if (ready < 0) break;
             if (ready == 0) {
                 if (esp_timer_get_time() - last_rx > IDLE_RECONNECT_S * 1000000LL) {
-                    ESP_LOGW(TAG, "[%d] idle too long, reconnecting", p.idx);
+                    ESP_LOGW(TAG, "pool %d: idle too long, reconnecting", p.idx + 1);
                     set_status(p, "Pool silent, reconnecting");
                     break;
                 }

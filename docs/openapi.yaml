@@ -75,9 +75,10 @@ components:
         jobms: {type: integer, description: 'new job for the chips every N ms, 0 = default'}
         vrhz: {type: integer, description: 'version-rolling speed, Hz, 0 = default; BM1370 only'}
         tgchat: {type: string}
-        notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started'}
+        notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started, 32 clean the heatsink, 64 daily report'}
         bap: {type: boolean, description: the accessory port; reboots}
         blesetup: {type: boolean, description: Bluetooth Wi-Fi setup while in setup mode}
+        ethonly: {type: boolean, description: 'Wi-Fi off while the Ethernet cable is in (on again without it)'}
         priceon: {type: boolean, description: pause mining above a price}
         pricesrc: {type: integer, description: '0 Energy-Charts day-ahead price, 1 your own URL'}
         pricezone: {type: string, description: Energy-Charts bidding zone, e.g. DE-LU}
@@ -85,6 +86,27 @@ components:
         pricemax: {type: number, description: 'ct/kWh for Energy-Charts, the URL''s own unit otherwise'}
         eprice: {type: number, description: 'per kWh in currency, 0 = market price'}
         currency: {type: string}
+        quieton: {type: boolean, description: quiet hours (lower clock and capped fans in a daily window)}
+        quietfrom: {type: integer, description: 'start hour, 0-23, local time'}
+        quietto: {type: integer, description: 'end hour, 0-23, local time; may be earlier than the start (over midnight)'}
+        quietclk: {type: integer, description: 'clock in quiet hours, % of the normal clock, 50-100'}
+        quietfan: {type: integer, description: 'fan cap in quiet hours, %, 20-100'}
+        quietscr: {type: integer, description: 'screen brightness cap in quiet hours, %, 0 = off'}
+        rephour: {type: integer, description: 'local hour of the daily report (notify bit 64)'}
+        solaron: {type: boolean, description: solar surplus mode}
+        solarpath: {type: string, description: dotted path to the watts in that JSON}
+        solarinv: {type: boolean, description: the meter reports import as positive}
+        solarfull: {type: integer, description: 'surplus in W for full power, 0 = the board power limit'}
+        solarlow: {type: integer, description: 'clock with less surplus, % of normal, 0 = chips off'}
+        heateron: {type: boolean, description: heater mode}
+        heatcold: {type: integer, description: 'outdoor C at or below which it runs at full power'}
+        heatwarm: {type: integer, description: 'outdoor C at or above which it runs at heateco'}
+        heateco: {type: integer, description: 'reduced clock, % of normal, 30-100'}
+        poolauto: {type: boolean, description: 'failover: mine on the pool that sees new blocks first'}
+        mqtton: {type: boolean, description: Home Assistant over MQTT}
+        mqtturi: {type: string, description: 'mqtt://host:1883 or mqtts://host:8883'}
+        mqttuser: {type: string}
+        mqttpre: {type: string, description: 'discovery prefix, default homeassistant'}
   responses:
     Text:
       description: A short, human-readable result ("Saved.", "Rebooting...")
@@ -241,6 +263,34 @@ paths:
                       chain: {type: integer, description: chain restarts after the chips went silent or the hashrate froze}
                       pool: {type: integer, description: pool reconnects after unanswered shares or no new work}
                       last: {type: string, description: the last thing a watchdog acted on, for people}
+                  quiet: {type: boolean, description: quiet hours are on now}
+                  poolAuto: {type: integer, description: 'failover auto-pick: the pool it mines on (0-based), -1 = off or none yet'}
+                  throttle:
+                    type: object
+                    description: what holds the clock below the normal point now (quiet hours, solar, heater; the lowest wins)
+                    properties:
+                      pct: {type: integer, description: 'of the normal clock, 100 = not throttled'}
+                      why: {type: string, description: 'Quiet hours, Solar or Heater; empty when not throttled'}
+                      heater: {type: integer, description: 'heater mode''s share alone, %'}
+                  solar:
+                    type: object
+                    description: solar surplus mode
+                    properties:
+                      'on': {type: boolean}
+                      export: {type: number, description: 'W sent to the grid (negative: drawn from it); left out until read'}
+                      available: {type: number, description: 'export plus what the miner draws now, W; left out until read'}
+                      full: {type: number, description: surplus needed for full power, W}
+                      state: {type: string, enum: ['off', full, reduced, paused]}
+                      age: {type: number, description: 'seconds since the last reading, -1 = none'}
+                      error: {type: string}
+                  mqtt:
+                    type: object
+                    description: Home Assistant over MQTT
+                    properties:
+                      'on': {type: boolean}
+                      connected: {type: boolean}
+                      topic: {type: string, description: 'axeforge/<hostname>'}
+                      error: {type: string}
                   psu:
                     type: object
                     description: the supply check
@@ -435,6 +485,8 @@ paths:
                     properties:
                       chipClock: {type: boolean, description: the chips take a clock of their own (per-chip trimming possible)}
                       priceurlSet: {type: boolean, description: a price URL is saved (it may hold a token, so it is never sent back)}
+                      solarurlSet: {type: boolean, description: a solar URL is saved (it may hold a token, so it is never sent back)}
+                      mqttpassSet: {type: boolean, description: an MQTT password is saved (never sent back)}
                       jobmsDefault: {type: integer, description: what jobms 0 means on this board}
                       vrSupported: {type: boolean, description: vrhz has an effect on this board}
                       discordSet: {type: boolean}
@@ -488,6 +540,8 @@ paths:
                     discord: {type: string, description: Discord webhook URL}
                     tgtoken: {type: string, description: Telegram bot token}
                     priceurl: {type: string, description: your own price URL (pricesrc 1)}
+                    solarurl: {type: string, description: 'URL returning JSON with the grid export in W; empty keeps the saved one'}
+                    mqttpass: {type: string, description: MQTT broker password; empty keeps the saved one}
                     notifyClear: {type: boolean, description: clear the notification list}
                     overclock: {type: boolean, description: 'true needs confirm as well, and a board with overclock.available; false always works'}
                     confirm: {type: string, enum: [OVERCLOCK]}
@@ -634,6 +688,43 @@ paths:
       summary: Reset the energy and cost totals
       responses:
         '200': {$ref: '#/components/responses/Text'}
+  /api/incidents:
+    get:
+      summary: The history kept over restarts, newest first (24 entries)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    t: {type: integer, description: 'unix time; 0 if the clock was never set during that boot'}
+                    up: {type: integer, description: seconds since that boot}
+                    kind: {type: string, enum: [boot, fault, watchdog, pool, pause, update]}
+                    text: {type: string}
+  /api/health:
+    get:
+      summary: Chip health (hourly error rate per chip against its learned normal) and the hashrate drop state
+      responses:
+        '200': {description: OK}
+  /api/health/reset:
+    post:
+      summary: Forget each chip's normal and learn it again
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
+  /api/psu:
+    get:
+      summary: 'Input voltage under load over 24 h in 5-minute slots: {step, nominal, min[], avg[]} (null where the chips were off)'
+      responses:
+        '200': {description: OK}
+  /api/incidents/clear:
+    post:
+      summary: Clear the history
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
   /api/ota/keep:
     post:
       summary: Keep the firmware that is on probation after an update (no rollback)
@@ -714,6 +805,8 @@ paths:
                 type: object
                 properties:
                   scanning: {type: boolean, description: a network scan is running}
+                  acting: {type: boolean, description: a swarm action is being sent}
+                  actionResult: {type: string, description: what each miner answered to the last action}
                   miners:
                     type: array
                     description: this miner first, then the peers
@@ -737,6 +830,6 @@ paths:
                         rejected: {type: integer}
                         ago: {type: integer, description: 'seconds since it last answered; 0 while online, -1 if not seen since this miner booted'}
     post:
-      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"} or {"scan":true}'
+      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true} or {"action":"restart|update|quiet_on|quiet_off"} (sent to every online AxeForge miner in the list; answers in actionResult)'
       responses:
         '200': {$ref: '#/components/responses/Text'}

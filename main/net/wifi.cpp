@@ -30,6 +30,12 @@ static const char *TAG = "wifi";
 
 static volatile bool s_connected = false;
 static volatile bool s_setup = false;
+// The radio goes off while the cable is in when there is no Wi-Fi saved (left
+// on, it logs "Haven't to connect to a suitable AP now!" twice every 2 s, a
+// BS-1 on Ethernet), or when "Ethernet only" is set (the mesh moving the miner
+// between radios dropped its connections now and then). It comes back on when
+// the cable goes, or for a scan from the Wi-Fi form.
+static bool s_radio_off = false;
 static int s_retries = 0;
 static esp_timer_handle_t s_reconnect_timer;
 
@@ -186,6 +192,10 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
             ESP_LOGI(TAG, "roaming to another access point");
             return;
         }
+        if (s_radio_off) {  // switched off on purpose: nothing to retry
+            s_connected = false;
+            return;
+        }
         // the reason codes are esp_wifi_types.h's wifi_err_reason_t (201 = AP not found, ...)
         if (s_connected || s_retries % 8 == 0)
             ESP_LOGW(TAG, "disconnected, reason %d, rssi %d (retry %d)", ev->reason, ev->rssi, s_retries + 1);
@@ -282,6 +292,15 @@ static void follow_steering(bool on)
     ESP_LOGI(TAG, "%s the network's requests to change radio", on ? "following" : "Ethernet up: ignoring");
 }
 
+static void radio_on()
+{
+    if (!s_radio_off) return;
+    s_radio_off = false;
+    esp_wifi_start();
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    ESP_LOGI(TAG, "radio back on");
+}
+
 void eth_changed()
 {
     follow_steering(!eth::up());
@@ -293,8 +312,23 @@ void eth_changed()
             if (g_state.status == SysStatus::SetupAP) g_state.status = SysStatus::Connecting;
             ESP_LOGI(TAG, "setup network closed: reachable over Ethernet");
         }
+        const Settings &c = settings::get();
+        if (!s_setup && !s_setup_starting && (!c.wifi_ssid[0] || c.eth_only) && !s_radio_off) {
+            esp_timer_stop(s_reconnect_timer);
+            s_radio_off = true;  // first: the disconnect event must not schedule a retry
+            if (esp_wifi_stop() == ESP_OK) {
+                s_connected = false;
+                snprintf(g_state.ip, sizeof(g_state.ip), "%s", eth::ip());
+                ESP_LOGI(TAG, "%s: Wi-Fi off", c.wifi_ssid[0] ? "Ethernet only" : "no Wi-Fi saved and Ethernet up");
+            } else {
+                s_radio_off = false;
+            }
+        } else if (s_radio_off && c.wifi_ssid[0] && !c.eth_only) {
+            radio_on();  // "Ethernet only" switched off: Wi-Fi as the spare again
+        }
     } else if (!s_connected) {
         g_state.ip[0] = 0;
+        radio_on();  // the cable went: back on Wi-Fi (STA_START connects)
         if (!settings::get().wifi_ssid[0]) start_setup_ap();
     }
 }
@@ -302,6 +336,7 @@ void eth_changed()
 cJSON *scan()
 {
     cJSON *a = cJSON_CreateArray();
+    radio_on();  // Ethernet-only miners switch it off; the Wi-Fi form needs it
     wifi_scan_config_t sc = {};
     sc.show_hidden = false;
     if (esp_wifi_scan_start(&sc, true) != ESP_OK) return a;
