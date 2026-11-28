@@ -15,3 +15,8 @@ power_offset_w = 10.0
 [stock]
 freq_mhz = 525
 mv = 1150
+
+[envelope]                # 789 MHz @ 1230 mV ran 72 h+ at 54 W with chips at 46 C and the VR
+power_pct = 10            # at 52 C, stopped by the 800 MHz clock limit, not heat (#95, 120 mm
+mv = 50                   # fan, 102 W supply). 66 W ceiling; the cut-off stays at 69 W.
+freq_mhz = 75

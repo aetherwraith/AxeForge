@@ -156,6 +156,11 @@ struct MempoolState {
     MempoolBlock mined[6];        // newest first
     MempoolNext next[3];          // projected next blocks
     float fee_fast = 0, fee_hour = 0, fee_eco = 0;
+    // bitcoin price in the currency of the power bill card (mempool.space /api/v1/prices)
+    float price = 0;              // 0 = none yet
+    char fiat[4] = "USD";
+    float price_hist[48] = {};    // every 30 min over the last 24 h, oldest first; 0 = none
+    uint32_t price_s = 0;         // uptime of the last price
     uint32_t updated_s = 0;
     char error[48] = "";
 };
@@ -194,6 +199,7 @@ struct MinerState {
     uint16_t wd_chain = 0;    // watchdog: chain restarts since boot
     uint16_t wd_pool = 0;     // watchdog: pool reconnects since boot
     char wd_last[72] = "";    // what the watchdog last did, for the web UI
+    int8_t pool_auto = -1;    // failover auto-pick: the pool it chose, -1 = none
     bool quiet = false;       // quiet hours are on now (lower clock, capped fans)
     uint16_t fan_rpm[2] = {};
     uint8_t fan_pct = 0;

@@ -31,6 +31,12 @@ static void get_u16(nvs_handle_t h, const char *key, uint16_t &dst)
     if (nvs_get_u16(h, key, &v) == ESP_OK) dst = v;
 }
 
+static void get_i8(nvs_handle_t h, const char *key, int8_t &dst)
+{
+    int8_t v;
+    if (nvs_get_i8(h, key, &v) == ESP_OK) dst = v;
+}
+
 static void get_float(nvs_handle_t h, const char *key, float &dst)
 {
     uint32_t v;
@@ -285,6 +291,22 @@ void load()
     get_u8(h, "quietfan", s.quiet_fan_pct);
     get_u8(h, "quietscr", s.quiet_screen_pct);
     get_u8(h, "rephour", s.report_hour);
+    get_bool(h, "solaron", s.solar_on);
+    get_str(h, "solarurl", s.solar_url, sizeof(s.solar_url));
+    get_str(h, "solarpath", s.solar_path, sizeof(s.solar_path));
+    get_bool(h, "solarinv", s.solar_invert);
+    get_u16(h, "solarfull", s.solar_full_w);
+    get_u8(h, "solarlow", s.solar_low_pct);
+    get_bool(h, "heateron", s.heater_on);
+    get_i8(h, "heatcold", s.heater_cold_c);
+    get_i8(h, "heatwarm", s.heater_warm_c);
+    get_u8(h, "heateco", s.heater_eco_pct);
+    get_bool(h, "poolauto", s.pool_auto);
+    get_bool(h, "mqtton", s.mqtt_on);
+    get_str(h, "mqtturi", s.mqtt_uri, sizeof(s.mqtt_uri));
+    get_str(h, "mqttuser", s.mqtt_user, sizeof(s.mqtt_user));
+    get_str(h, "mqttpass", s.mqtt_pass, sizeof(s.mqtt_pass));
+    get_str(h, "mqttpre", s.mqtt_prefix, sizeof(s.mqtt_prefix));
     uint8_t nev_fixed = 0;
     nvs_get_u8(h, "nevfix", &nev_fixed);
     nvs_close(h);
@@ -394,6 +416,22 @@ void save()
     nvs_set_u8(h, "quietfan", s.quiet_fan_pct);
     nvs_set_u8(h, "quietscr", s.quiet_screen_pct);
     nvs_set_u8(h, "rephour", s.report_hour);
+    nvs_set_u8(h, "solaron", s.solar_on);
+    nvs_set_str(h, "solarurl", s.solar_url);
+    nvs_set_str(h, "solarpath", s.solar_path);
+    nvs_set_u8(h, "solarinv", s.solar_invert);
+    nvs_set_u16(h, "solarfull", s.solar_full_w);
+    nvs_set_u8(h, "solarlow", s.solar_low_pct);
+    nvs_set_u8(h, "heateron", s.heater_on);
+    nvs_set_i8(h, "heatcold", s.heater_cold_c);
+    nvs_set_i8(h, "heatwarm", s.heater_warm_c);
+    nvs_set_u8(h, "heateco", s.heater_eco_pct);
+    nvs_set_u8(h, "poolauto", s.pool_auto);
+    nvs_set_u8(h, "mqtton", s.mqtt_on);
+    nvs_set_str(h, "mqtturi", s.mqtt_uri);
+    nvs_set_str(h, "mqttuser", s.mqtt_user);
+    nvs_set_str(h, "mqttpass", s.mqtt_pass);
+    nvs_set_str(h, "mqttpre", s.mqtt_prefix);
     nvs_commit(h);
     nvs_close(h);
 }

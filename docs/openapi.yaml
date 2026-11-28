@@ -92,6 +92,22 @@ components:
         quietfan: {type: integer, description: 'fan cap in quiet hours, %, 20-100'}
         quietscr: {type: integer, description: 'screen brightness cap in quiet hours, %, 0 = off'}
         rephour: {type: integer, description: 'local hour of the daily report (notify bit 64)'}
+        solaron: {type: boolean, description: solar surplus mode}
+        solarurl: {type: string, description: 'URL returning JSON with the grid export in W (write only; empty keeps the saved one)'}
+        solarpath: {type: string, description: dotted path to the watts in that JSON}
+        solarinv: {type: boolean, description: the meter reports import as positive}
+        solarfull: {type: integer, description: 'surplus in W for full power, 0 = the board power limit'}
+        solarlow: {type: integer, description: 'clock with less surplus, % of normal, 0 = chips off'}
+        heateron: {type: boolean, description: heater mode}
+        heatcold: {type: integer, description: 'outdoor C at or below which it runs at full power'}
+        heatwarm: {type: integer, description: 'outdoor C at or above which it runs at heateco'}
+        heateco: {type: integer, description: 'reduced clock, % of normal, 30-100'}
+        poolauto: {type: boolean, description: 'failover: mine on the pool that sees new blocks first'}
+        mqtton: {type: boolean, description: Home Assistant over MQTT}
+        mqtturi: {type: string, description: 'mqtt://host:1883 or mqtts://host:8883'}
+        mqttuser: {type: string}
+        mqttpass: {type: string, description: write only; empty keeps the saved one}
+        mqttpre: {type: string, description: 'discovery prefix, default homeassistant'}
   responses:
     Text:
       description: A short, human-readable result ("Saved.", "Rebooting...")
@@ -659,6 +675,21 @@ paths:
                     up: {type: integer, description: seconds since that boot}
                     kind: {type: string, enum: [boot, fault, watchdog, pool, pause, update]}
                     text: {type: string}
+  /api/health:
+    get:
+      summary: Chip health (hourly error rate per chip against its learned normal) and the hashrate drop state
+      responses:
+        '200': {description: OK}
+  /api/health/reset:
+    post:
+      summary: Forget each chip's normal and learn it again
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
+  /api/psu:
+    get:
+      summary: 'Input voltage under load over 24 h in 5-minute slots: {step, nominal, min[], avg[]} (null where the chips were off)'
+      responses:
+        '200': {description: OK}
   /api/incidents/clear:
     post:
       summary: Clear the history
@@ -744,6 +775,8 @@ paths:
                 type: object
                 properties:
                   scanning: {type: boolean, description: a network scan is running}
+                  acting: {type: boolean, description: a swarm action is being sent}
+                  actionResult: {type: string, description: what each miner answered to the last action}
                   miners:
                     type: array
                     description: this miner first, then the peers
@@ -767,6 +800,6 @@ paths:
                         rejected: {type: integer}
                         ago: {type: integer, description: 'seconds since it last answered; 0 while online, -1 if not seen since this miner booted'}
     post:
-      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"} or {"scan":true}'
+      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true} or {"action":"restart|update|quiet_on|quiet_off"} (sent to every online AxeForge miner in the list; answers in actionResult)'
       responses:
         '200': {$ref: '#/components/responses/Text'}

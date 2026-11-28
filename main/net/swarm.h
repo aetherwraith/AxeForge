@@ -11,4 +11,8 @@ bool add(const char *ip);      // false if not a valid IPv4 address or the list 
 bool remove(const char *ip);
 void request_scan();           // probes the local /24 for miners, in the background
 void flush();                  // the monitor task: writes a changed list to flash
+// Swarm control: sends one action to every AxeForge miner in the list that is
+// online ("restart", "update", "quiet_on", "quiet_off"), in the background.
+// False if the action is unknown or one is already running.
+bool request_action(const char *action);
 }

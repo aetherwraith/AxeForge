@@ -20,6 +20,9 @@ void flush();     // monitor task, once a second
 void save_now();  // internal stack only: right before a restart that must not lose the last entry
 void clear();
 uint32_t added();  // entries added since boot (for the daily report)
+// The newest `max` entries as screen lines, "28.11 01:03  Restart: ...", in local
+// time (or "boot +5m" without a clock). Returns how many were written.
+int lines(char (*out)[72], int max);
 // [{"t":unix or 0,"up":seconds since that boot,"kind":"fault","text":"..."}], newest first
 cJSON *json();
 

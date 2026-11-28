@@ -41,3 +41,40 @@ inline cJSON *json_parse(const char *s)
     if (!s || json_depth(s, JSON_MAX_DEPTH) > JSON_MAX_DEPTH) return nullptr;
     return cJSON_Parse(s);
 }
+
+#include <stdlib.h>
+#include <string.h>
+
+// "a.b.0.c": object keys and array indexes, for a value the user points at in
+// another device's JSON (price, solar). NULL when the path doesn't fit.
+inline cJSON *json_walk(cJSON *o, const char *path)
+{
+    char key[40];
+    while (o && *path) {
+        size_t k = strcspn(path, ".");
+        if (k >= sizeof(key)) return nullptr;
+        memcpy(key, path, k);
+        key[k] = 0;
+        path += k + (path[k] == '.');
+        if (cJSON_IsArray(o)) {
+            char *end;
+            long i = strtol(key, &end, 10);
+            o = *end ? nullptr : cJSON_GetArrayItem(o, (int) i);
+        } else {
+            o = cJSON_GetObjectItem(o, key);
+        }
+    }
+    return o;
+}
+
+// A number, or a string holding one ("1234.5", as Home Assistant states are). NAN otherwise.
+inline float json_number(cJSON *v)
+{
+    if (cJSON_IsNumber(v)) return (float) v->valuedouble;
+    if (cJSON_IsString(v) && v->valuestring) {
+        char *end;
+        float f = strtof(v->valuestring, &end);
+        if (end != v->valuestring) return f;
+    }
+    return __builtin_nanf("");
+}

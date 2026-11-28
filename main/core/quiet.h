@@ -9,7 +9,6 @@
 namespace quiet {
 
 bool active();                       // false while the clock isn't set
-uint16_t clock_mhz(uint16_t normal); // the clock to run during the window
 uint8_t fan_cap_pct();
 
 }

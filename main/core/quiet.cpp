@@ -16,14 +16,6 @@ bool active()
     return from < to ? h >= from && h < to : h >= from || h < to;  // 22 to 7 runs over midnight
 }
 
-uint16_t clock_mhz(uint16_t normal)
-{
-    uint8_t pct = settings::get().quiet_clock_pct;
-    if (pct < 50) pct = 50;
-    if (pct > 100) pct = 100;
-    return (uint16_t) (normal * pct / 100);
-}
-
 uint8_t fan_cap_pct()
 {
     uint8_t p = settings::get().quiet_fan_pct;

@@ -28,6 +28,10 @@ AxeForge runs on 24 boards: the NerdQAxe family and most Bitaxes, plus a few oth
 - **Updates and rollback**: one click (or automatic) updates from GitHub, and a new version that doesn't mine is rolled back by itself.
 - **Quiet hours** for a miner in the bedroom: a lower clock, capped fans and a dimmed screen at night, with the tune kept for the morning.
 - **Daily report** on Discord or Telegram: hashrate, shares, best share, energy and cost for the day in one message.
+- **Solar surplus and heater mode**: mine on the power you'd otherwise export, or run hard only when the room needs heat.
+- **Home Assistant** over MQTT with auto-discovery, and **Swarm control** to update or quiet every miner at once.
+- **Health watch**: a 24 h power-supply graph, each chip's error rate against its own normal, and an alert when the hashrate drops.
+- **Screen pages** for the History, the bitcoin price and your solo lottery odds, and confetti for a new best share.
 - **History** kept over restarts: power cuts, brownouts, crashes, faults and watchdog restarts with the time they happened.
 - **Extras**: Swarm view of every miner on your network, Discord and Telegram alerts, electricity-price pausing, a power-supply check, two-factor login and Ethernet.
 

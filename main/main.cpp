@@ -16,6 +16,7 @@
 
 #include "core/board.h"
 #include "core/incidents.h"
+#include "core/health.h"
 #include "core/board_config.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
@@ -34,6 +35,8 @@
 #include "net/notify.h"
 #include "net/otp.h"
 #include "net/price.h"
+#include "net/solar.h"
+#include "net/mqtt.h"
 #include "mining/miner.h"
 #include "net/captive.h"
 #include "net/mempool.h"
@@ -146,6 +149,7 @@ extern "C" void app_main(void)
     ota_guard::boot(rr);  // before the stock fallback: a bad update goes back to the last AxeForge
     stats::load();
     dust::load();
+    health::load();
     energy::load();
     otp::load();
     asic::set_vr_freq(cfg.vr_hz, false);  // used by the chip init below
@@ -175,6 +179,8 @@ extern "C" void app_main(void)
     weather::start();
     mempool::start();
     price::start();
+    solar::start();
+    mqtt::start();
     fwupdate::start();
 
     if (e != board::Error::None) {

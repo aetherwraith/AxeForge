@@ -16,6 +16,7 @@
 #include "core/ota_guard.h"
 #include "core/psu.h"
 #include "core/quiet.h"
+#include "core/health.h"
 #include "core/report.h"
 #include "core/settings.h"
 #include "core/tuner.h"
@@ -25,6 +26,7 @@
 #include "mining/miner.h"
 #include "net/notify.h"
 #include "net/price.h"
+#include "net/solar.h"
 #include "net/swarm.h"
 #include "net/wifi.h"
 
@@ -202,6 +204,7 @@ static void monitor_task(void *)
         if (g_state.uptime_s % 60 == 0) {
             dust::tick_minute();
             report::tick_minute();
+            health::tick_minute();
         }
         Settings &cfg = settings::get();
         const board::Limits &lim = board::limits();
@@ -356,11 +359,13 @@ static void monitor_task(void *)
                     continue;
                 }
             }
-            if ((price::want_pause() || purifier::want_off()) && g_state.status != SysStatus::Overheat &&
+            if ((price::want_pause() || purifier::want_off() || solar::want_pause()) && g_state.status != SysStatus::Overheat &&
                 g_state.status != SysStatus::Fault) {
                 if (purifier::want_off()) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
-                else ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
-                incidents::add(incidents::Pause, "%s", purifier::want_off() ? "Chips off: purifier switched off" : "Chips off: electricity price above the limit");
+                else if (price::want_pause()) ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
+                else ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
+                if (!solar::want_pause() || price::want_pause() || purifier::want_off())  // solar logs its own
+                    incidents::add(incidents::Pause, "%s", purifier::want_off() ? "Chips off: purifier switched off" : "Chips off: electricity price above the limit");
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
@@ -385,7 +390,7 @@ static void monitor_task(void *)
             g_state.status = wifi::in_setup_mode() ? SysStatus::SetupAP : SysStatus::Paused;
             if (resume_wait > 0) {
                 resume_wait--;
-            } else if (!price::want_pause() && !purifier::want_off()) {
+            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause()) {
                 uint16_t f = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.autotune && cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
                 ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "electricity price back under the limit", f);

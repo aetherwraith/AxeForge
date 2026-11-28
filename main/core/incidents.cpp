@@ -158,6 +158,26 @@ void clear()
 
 uint32_t added() { return s_added; }
 
+int lines(char (*out)[72], int max)
+{
+    if (!s_lock) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int n = 0;
+    for (; n < s_st.count && n < max; n++) {
+        const Entry &e = s_st.e[(s_st.head + MAX_ENTRIES - 1 - n) % MAX_ENTRIES];
+        if (e.t) {
+            time_t t = (time_t) e.t + g_state.weather.utc_offset_s;
+            struct tm tm;
+            gmtime_r(&t, &tm);
+            snprintf(out[n], 72, "%02d.%02d %02d:%02d  %s", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min, e.text);
+        } else {
+            snprintf(out[n], 72, "boot+%lum  %s", (unsigned long) (e.up / 60), e.text);
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return n;
+}
+
 cJSON *json()
 {
     cJSON *a = cJSON_CreateArray();

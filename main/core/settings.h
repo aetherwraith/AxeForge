@@ -121,6 +121,29 @@ struct Settings {
     uint8_t quiet_fan_pct = 50;    // fan cap, 20..100
     uint8_t quiet_screen_pct = 10; // screen brightness cap in quiet hours, 0 = screen off
     uint8_t report_hour = 8;       // local hour of the daily report (NOTIFY_REPORT)
+
+    // solar surplus: watts exported to the grid, read from a URL
+    bool solar_on = false;
+    char solar_url[128] = "";
+    char solar_path[40] = "";
+    bool solar_invert = false;     // the meter reports import as positive
+    uint16_t solar_full_w = 0;     // surplus needed for full power; 0 = the board's power limit
+    uint8_t solar_low_pct = 0;     // clock with less surplus, % of normal; 0 = chips off
+
+    // heater mode: full power when it's cold outside, less when it's warm
+    bool heater_on = false;
+    int8_t heater_cold_c = 5;
+    int8_t heater_warm_c = 18;
+    uint8_t heater_eco_pct = 60;
+
+    bool pool_auto = false;        // failover: mine on the pool that sees new blocks first
+
+    // Home Assistant over MQTT (auto-discovery)
+    bool mqtt_on = false;
+    char mqtt_uri[96] = "";        // mqtt://host:1883 or mqtts://host:8883
+    char mqtt_user[40] = "";
+    char mqtt_pass[64] = "";
+    char mqtt_prefix[24] = "homeassistant";
 };
 
 // notify_events bits
