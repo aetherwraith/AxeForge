@@ -15,6 +15,8 @@
 #include "nvs_flash.h"
 
 #include "core/board.h"
+#include "core/incidents.h"
+#include "core/health.h"
 #include "core/board_config.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
@@ -30,10 +32,11 @@
 #include "mining/stats.h"
 #include "net/eth.h"
 #include "net/fwupdate.h"
-#include "net/mqtt_ha.h"
 #include "net/notify.h"
 #include "net/otp.h"
 #include "net/price.h"
+#include "net/solar.h"
+#include "net/mqtt.h"
 #include "mining/miner.h"
 #include "net/captive.h"
 #include "net/mempool.h"
@@ -156,10 +159,12 @@ extern "C" void app_main(void)
             nvs_close(h);
         }
     }
+    incidents::load(g_state.reset_reason, rr == ESP_RST_SW ? web::previous_restart() : "");
     Settings &cfg = settings::get();
     ota_guard::boot(rr);  // before the stock fallback: a bad update goes back to the last AxeForge
     stats::load();
     dust::load();
+    health::load();
     energy::load();
     otp::load();
     asic::set_vr_freq(cfg.vr_hz, false);  // used by the chip init below
@@ -189,13 +194,21 @@ extern "C" void app_main(void)
     weather::start();
     mempool::start();
     price::start();
-    mqtt_ha::start();
+    solar::start();
+    mqtt::start();
     fwupdate::start();
 
     if (e != board::Error::None) {
         g_state.status = SysStatus::Fault;
         snprintf(g_state.fault, sizeof(g_state.fault), "%s", board::error_text(e));
         ESP_LOGE(TAG, "hardware init failed: %s", g_state.fault);
+        incidents::add(incidents::Fault, "Start-up failed: %s", g_state.fault);
+        // No power-up now, but the pool, miner and tuner tasks still start: when
+        // the monitor's retry brings the chips up later they must find work (a
+        // BS-1 came up 30 s after boot and then mined nothing, no pool connected).
+        pools::start();
+        miner::start();
+        tuner::start();
         return;  // web UI and display stay up so the user can see why
     }
 

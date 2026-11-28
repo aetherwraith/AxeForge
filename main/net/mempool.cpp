@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "cJSON.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -103,10 +104,51 @@ static bool fetch_projected(http::Session &hs, const char *base, MempoolState &m
     return true;
 }
 
+// The currency symbol of the power bill card, as a mempool.space price key
+static const char *fiat_code(const char *sym)
+{
+    static const struct {
+        const char *sym, *code;
+    } map[] = {{"€", "EUR"}, {"EUR", "EUR"}, {"£", "GBP"}, {"GBP", "GBP"}, {"¥", "JPY"}, {"JPY", "JPY"},
+               {"CHF", "CHF"}, {"C$", "CAD"}, {"CAD", "CAD"}, {"A$", "AUD"}, {"AUD", "AUD"}};
+    for (auto &m : map)
+        if (!strcmp(sym, m.sym)) return m.code;
+    return "USD";
+}
+
+static void fetch_price(const char *base, MempoolState &m)
+{
+    char url[128];
+    snprintf(url, sizeof(url), "%s/api/v1/prices", base);
+    char *body = http::get(url, 1024, 8000, true);
+    if (!body) return;
+    cJSON *j = json_parse(body);
+    free(body);
+    const char *code = fiat_code(settings::get().currency);
+    double p = num(j, code);
+    cJSON_Delete(j);
+    if (p <= 0) return;
+    const bool new_fiat = strcmp(m.fiat, code) != 0;
+    snprintf(m.fiat, sizeof(m.fiat), "%s", code);
+    if (new_fiat) memset(m.price_hist, 0, sizeof(m.price_hist));
+    // one point per 30 minutes for the screen's 24 h line
+    static uint32_t last_point_s = 0;
+    if (new_fiat || !last_point_s || g_state.uptime_s - last_point_s >= 1800) {
+        last_point_s = g_state.uptime_s ? g_state.uptime_s : 1;
+        memmove(m.price_hist, m.price_hist + 1, sizeof(m.price_hist) - sizeof(float));
+        m.price_hist[47] = (float) p;
+    }
+    m.price = (float) p;
+    m.price_s = g_state.uptime_s;
+}
+
 static void mempool_task(void *)
 {
     // Work on a copy so the UI never sees a half-updated set.
     static MempoolState next;
+    // HTTPS checks the certificate's dates: wait for the clock (the weather task
+    // syncs it) rather than failing the first fetch on a 1970 clock
+    for (int i = 0; i < 30 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(1000));
     while (true) {
         const Settings &cfg = settings::get();
         uint32_t wait = POLL_S;
@@ -119,6 +161,7 @@ static void mempool_task(void *)
             next = g_state.mempool;
             bool ok = fetch_blocks(hs, cfg.mempool_url, next);
             ok = fetch_projected(hs, cfg.mempool_url, next) && ok;
+            if (!next.price_s || g_state.uptime_s - next.price_s >= 600) fetch_price(cfg.mempool_url, next);
             if (ok) {
                 next.valid = true;
                 next.updated_s = g_state.uptime_s;

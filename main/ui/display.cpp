@@ -70,10 +70,18 @@ static void backlight(uint8_t pct)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
 }
 
+// the brightness to use now: the user's, capped in quiet hours
+static bool s_quiet_dim = false;
+static uint8_t level()
+{
+    const Settings &c = settings::get();
+    return s_quiet_dim && c.quiet_screen_pct < c.brightness ? c.quiet_screen_pct : c.brightness;
+}
+
 static void screen_wake()
 {
     s_asleep = false;
-    backlight(settings::get().brightness);
+    backlight(level());
 }
 
 static void screen_idle_check()
@@ -86,6 +94,10 @@ static void screen_idle_check()
         s_blocks_seen = g_state.blocks_found;
         if (s_asleep) screen_wake();
         return;
+    }
+    if (g_state.quiet != s_quiet_dim) {  // quiet hours began or ended
+        s_quiet_dim = g_state.quiet;
+        if (!s_asleep) backlight(level());
     }
     uint8_t min = settings::get().screen_off_min;
     if (!s_asleep && min && now - s_last_input_ms > (int64_t) min * 60000) {
@@ -104,7 +116,7 @@ static void identify_tick()
         was = true;
     } else if (was) {
         was = false;
-        backlight(s_asleep ? settings::get().screen_dim_pct : settings::get().brightness);
+        backlight(s_asleep ? settings::get().screen_dim_pct : level());
     }
 }
 static volatile int s_pending_rot = -1;
@@ -507,7 +519,8 @@ void set_brightness(uint8_t pct)
 {
     s_last_input_ms = esp_timer_get_time() / 1000;
     s_asleep = pct == 0;
-    backlight(pct);
+    const uint8_t cap = settings::get().quiet_screen_pct;
+    backlight(s_quiet_dim && pct > cap ? cap : pct);
 }
 
 } // namespace display

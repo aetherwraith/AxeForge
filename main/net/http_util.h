@@ -1,5 +1,6 @@
 #pragma once
 #include <stddef.h>
+#include <string.h>
 
 namespace http {
 // GET over HTTP(S) with the built-in CA bundle. Returns a NUL-terminated heap
@@ -9,6 +10,10 @@ char *get(const char *url, size_t max_len, int timeout_ms = 8000, bool quiet = f
 // POST with X-AxeForge: 1 header. Returns HTTP status code or -1 on error.
 int post(const char *url, const char *body, size_t len, const char *ctype = "application/json",
          int timeout_ms = 8000, bool quiet = false);
+inline int post_axeforge(const char *url, const char *body, int timeout_ms = 5000)
+{
+    return post(url, body ? body : "", body ? strlen(body) : 0, "application/json", timeout_ms, true);
+}
 // Keep-alive GET session for sequential requests to the same host.
 class Session {
   public:

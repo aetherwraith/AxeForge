@@ -30,7 +30,7 @@ static lv_obj_t *b_chip[AF_NUM_ASICS], *b_chip_ghs[AF_NUM_ASICS], *b_chip_t[AF_N
 static lv_obj_t *b_qr, *b_key[7], *b_val[7];
 
 static const char *const B_NAMES[NUM_KINDS] = {"H\nA\nS\nH", "T\nI\nM\nE", "B\nL\nO\nC\nK", "P\nO\nO\nL", "C\nH\nI\nP\nS",
-                                               "S\nY\nS", "M\nY\n1", "M\nY\n2"};
+                                               "S\nY\nS", "M\nY\n1", "M\nY\n2", "L\nO\nG", "B\nT\nC", "L\nU\nC\nK"};
 
 static lv_obj_t *b_page(lv_obj_t *scr)
 {
@@ -311,6 +311,9 @@ static void b_build(lv_obj_t *scr)
     b_build_pool(s_pages[K_POOL]);
     b_build_chips(s_pages[K_CHIPS]);
     b_build_system(s_pages[K_SYSTEM]);
+    x_build_history(s_pages[K_HIST]);
+    x_build_price(s_pages[K_PRICE]);
+    x_build_lottery(s_pages[K_LOTTO]);
     // the custom pages are a grid laid out for the full width under the header:
     // they keep that place and cover the rail below the header while shown
     static const int custom[2] = {K_CUSTOM1, K_CUSTOM2};

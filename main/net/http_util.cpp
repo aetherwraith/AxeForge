@@ -162,5 +162,4 @@ void ensure_mdns(const char *hostname)
         s_started = true;
     }
 }
-
 } // namespace http

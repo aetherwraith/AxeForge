@@ -41,8 +41,8 @@
 #define C_VIOLET lv_color_hex(0x8b5cff)
 
 // Every page has a letter; settings.pages lists the enabled ones in order.
-static const char PAGE_KINDS[] = "dcbpxsuv";
-#define NUM_KINDS 8
+static const char PAGE_KINDS[] = "dcbpxsuvhrl";
+#define NUM_KINDS 11
 #define K_DASH 0
 #define K_CLOCK 1
 #define K_BLOCKS 2
@@ -51,6 +51,9 @@ static const char PAGE_KINDS[] = "dcbpxsuv";
 #define K_SYSTEM 5
 #define K_CUSTOM1 6
 #define K_CUSTOM2 7
+#define K_HIST 8
+#define K_PRICE 9
+#define K_LOTTO 10
 #define C_SUN lv_color_hex(0xffc83d)
 #define C_CLOUD lv_color_hex(0xc9d3e0)
 #define C_RAIN lv_color_hex(0x3da5ff)
@@ -897,6 +900,11 @@ static void refresh_clock()
 
 #include "ui/pages_pool_blocks.inc"
 #include "ui/widgets.inc"
+#define XF_BIG (&lv_font_montserrat_48)
+#define XF_MID (&lv_font_montserrat_20)
+#define XF_SMALL (&lv_font_montserrat_14)
+#define X_HIST_LINES 11
+#include "ui/extras.inc"  // History, price and lottery pages, the celebration
 #include "ui/ui_dtv.inc"  // the DTV theme's own pages
 
 static void refresh_cb(lv_timer_t *)
@@ -931,7 +939,11 @@ static void refresh_cb(lv_timer_t *)
     case K_SYSTEM: refresh_system(); break;
     case K_CUSTOM1: refresh_custom(0); break;
     case K_CUSTOM2: refresh_custom(1); break;
+    case K_HIST: x_refresh_history(); break;
+    case K_PRICE: x_refresh_price(); break;
+    case K_LOTTO: x_refresh_lottery(); break;
     }
+    x_celebrate_tick();
 
     // optional carousel; a button press pauses it for a minute
     uint8_t rot = settings::get().page_rotate_s;
@@ -966,6 +978,9 @@ void build()
         build_pool(s_pages[K_POOL]);
         build_chips(s_pages[K_CHIPS]);
         build_system(s_pages[K_SYSTEM]);
+        x_build_history(s_pages[K_HIST]);
+        x_build_price(s_pages[K_PRICE]);
+        x_build_lottery(s_pages[K_LOTTO]);
         s_custom_root[0] = s_pages[K_CUSTOM1];
         s_custom_root[1] = s_pages[K_CUSTOM2];
         build_custom(0);

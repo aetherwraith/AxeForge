@@ -13,6 +13,7 @@
 
 #include "asic/bm13xx.h"
 #include "core/board.h"
+#include "core/incidents.h"
 #include "core/state.h"
 #include "mining/work.h"
 #include "core/settings.h"
@@ -135,6 +136,41 @@ struct PoolSlot {
     BlockTemplate decoded;
 };
 
+// Failover with auto-pick: of the healthy pools, the one that hears about new
+// blocks first (lowest average lag, measured on every connected pool). A pool
+// needs 3 measured blocks to count; a change needs a 300 ms better average and
+// at least an hour on the current one, so it doesn't flap.
+#define AUTO_MIN_BLOCKS 3
+#define AUTO_MARGIN_MS 300
+#define AUTO_HOLD_S 3600
+static int auto_pick(const bool *ok)
+{
+    static int choice = -1;
+    static uint32_t since_s = 0;
+    const uint32_t now = g_state.uptime_s;
+    int best = -1;
+    for (int i = 0; i < AF_MAX_POOLS; i++) {
+        const PoolState &ps = g_state.pools[i];
+        if (!ok[i] || ps.lag_blocks < AUTO_MIN_BLOCKS) continue;
+        if (best < 0 || ps.lag_ms < g_state.pools[best].lag_ms) best = i;
+    }
+    if (best < 0) return choice >= 0 && ok[choice] ? choice : -1;
+    if (choice < 0 || !ok[choice]) {
+        choice = best;
+        since_s = now;
+    } else if (best != choice && now - since_s >= AUTO_HOLD_S &&
+               g_state.pools[best].lag_ms + AUTO_MARGIN_MS < g_state.pools[choice].lag_ms) {
+        ESP_LOGW(TAG, "auto-pick: pool %d gets new blocks %lu ms sooner than pool %d, moving there", best + 1,
+                 (unsigned long) (g_state.pools[choice].lag_ms - g_state.pools[best].lag_ms), choice + 1);
+        incidents::add(incidents::Pool, "Auto-pick: pool %d is %lu ms faster, mining there", best + 1,
+                       (unsigned long) (g_state.pools[choice].lag_ms - g_state.pools[best].lag_ms));
+        choice = best;
+        since_s = now;
+    }
+    g_state.pool_auto = (int8_t) choice;
+    return choice;
+}
+
 // Weighted round robin (split) or first-healthy (failover).
 static int pick_pool(PoolSlot *slots)
 {
@@ -148,6 +184,12 @@ static int pick_pool(PoolSlot *slots)
         if (ok[i]) total += cfg.pools[i].weight;
     }
     if (cfg.pool_mode == PoolMode::Failover) {
+        if (cfg.pool_auto) {
+            int a = auto_pick(ok);
+            if (a >= 0) return a;
+        } else {
+            g_state.pool_auto = -1;
+        }
         for (int i = 0; i < AF_MAX_POOLS; i++)
             if (ok[i] && g_state.pools[i].demote_until_s <= g_state.uptime_s) return i;
         for (int i = 0; i < AF_MAX_POOLS; i++)

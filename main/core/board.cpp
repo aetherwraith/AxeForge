@@ -160,8 +160,9 @@ Error init_hardware()
     }
 #endif
     g_state.board_rev7 = s_rev7;
-    // without a working chip sensor there is no over-temperature protection
-    if (temp::count() == 0 && s_die_sensors == 0) return Error::NoTempSensor;
+    // without a working chip sensor there is no over-temperature protection, unless
+    // the board reads the chip from its regulator (BS-1), which the power-up checks
+    if (temp::count() == 0 && s_die_sensors == 0 && !AF_CHIP_TEMP_FROM_VR) return Error::NoTempSensor;
     return Error::None;
 }
 

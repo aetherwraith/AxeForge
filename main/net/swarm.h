@@ -18,4 +18,8 @@ bool start_bulk_ota(char *psram_bin, size_t len); // takes ownership of psram_bi
 const char *bulk_status();
 size_t metrics_prom(char *out, size_t cap);
 void flush();                  // the monitor task: writes a changed list to flash
+// Swarm control: sends one action to every AxeForge miner in the list that is
+// online ("restart", "update", "quiet_on", "quiet_off"), in the background.
+// False if the action is unknown or one is already running.
+bool request_action(const char *action);
 }

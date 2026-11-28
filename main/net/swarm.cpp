@@ -59,6 +59,19 @@ static Peer s_peers[MAX_PEERS];
 static int s_count = 0;
 static SemaphoreHandle_t s_lock;
 static volatile bool s_scan = false, s_scanning = false;
+// swarm control: the action asked for, and what each miner answered
+static volatile int s_action = 0;  // index into ACTIONS + 1, 0 = none
+static bool s_acting = false;
+static char s_action_result[256] = "";
+struct Action {
+    const char *name, *path, *body, *done;
+};
+static const Action ACTIONS[] = {
+    {"restart", "/api/restart", "", "restarting"},
+    {"update", "/api/update", "", "updating"},
+    {"quiet_on", "/api/settings", "{\"quieton\":true}", "quiet hours on"},
+    {"quiet_off", "/api/settings", "{\"quieton\":false}", "quiet hours off"},
+};
 static TaskHandle_t s_task;
 
 namespace {
@@ -491,6 +504,43 @@ static void run_bulk_ota()
     }
 }
 
+// One action to every online AxeForge miner in the list; the answers go to
+// s_action_result for the web UI ("192.168.1.20 restarting, .21 needs login").
+static void run_action(const Action &a)
+{
+    struct Target {
+        char ip[16], name[33];
+    };
+    static Target t[MAX_PEERS];  // off the stack: only this task runs it
+    int n = 0;
+    {
+        Lock l;
+        for (int i = 0; i < s_count; i++)
+            if (s_peers[i].online && !strcmp(s_peers[i].kind, "AxeForge") && strcmp(s_peers[i].ip, g_state.ip)) {
+                snprintf(t[n].ip, sizeof(t[n].ip), "%s", s_peers[i].ip);
+                snprintf(t[n].name, sizeof(t[n].name), "%s", s_peers[i].name);
+                n++;
+            }
+    }
+    static char out[sizeof(s_action_result)];
+    out[0] = 0;
+    int ok = 0;
+    for (int i = 0; i < n; i++) {
+        char url[64];
+        snprintf(url, sizeof(url), "http://%s%s", t[i].ip, a.path);
+        const int st = http::post_axeforge(url, a.body);
+        const char *what = st == 200 ? a.done : st == 401 || st == 403 ? "needs its login" : st == 400 ? "nothing to do"
+                                                                         : st < 0 ? "no answer" : "refused";
+        if (st == 200) ok++;
+        size_t used = strlen(out);
+        snprintf(out + used, sizeof(out) - used, "%s%s: %s", used ? ", " : "", t[i].name[0] ? t[i].name : t[i].ip, what);
+        ESP_LOGI(TAG, "%s -> %s: HTTP %d", a.name, t[i].ip, st);
+    }
+    if (!n) snprintf(out, sizeof(out), "No other AxeForge miner online in the Swarm.");
+    snprintf(s_action_result, sizeof(s_action_result), "%s", out);
+    ESP_LOGI(TAG, "%s sent to %d miner(s), %d took it", a.name, n, ok);
+}
+
 static void swarm_task(void *)
 {
     while (true) {
@@ -511,6 +561,13 @@ static void swarm_task(void *)
                 run_bulk_release();
             }
             if (s_ota_buf) run_bulk_ota();
+            int act = s_action;
+            if (act > 0) {
+                s_acting = true;
+                run_action(ACTIONS[act - 1]);
+                s_action = 0;
+                s_acting = false;
+            }
             poll_all();
         }
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_S * 1000));
@@ -556,6 +613,8 @@ char *to_json()
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "scanning", s_scanning || s_scan);
     cJSON_AddStringToObject(r, "bulk", s_bulk_msg);
+    cJSON_AddBoolToObject(r, "acting", s_acting || s_action);
+    cJSON_AddStringToObject(r, "actionResult", s_action_result);
     cJSON *arr = cJSON_AddArrayToObject(r, "miners");
 
     const MinerState &s = g_state;
@@ -576,7 +635,8 @@ char *to_json()
     add_peer_json(arr, me, true);
     {
         Lock l;
-        for (int i = 0; i < s_count; i++) add_peer_json(arr, s_peers[i], false);
+        for (int i = 0; i < s_count; i++)
+            if (strcmp(s_peers[i].ip, g_state.ip)) add_peer_json(arr, s_peers[i], false);  // an entry from before this miner moved to its address
     }
     char *out = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
@@ -622,6 +682,19 @@ void flush()
     if (!s_dirty) return;
     s_dirty = false;
     write_list();
+}
+
+bool request_action(const char *action)
+{
+    if (s_action || s_acting) return false;
+    for (int i = 0; i < (int) (sizeof(ACTIONS) / sizeof(ACTIONS[0])); i++)
+        if (!strcmp(action, ACTIONS[i].name)) {
+            s_action_result[0] = 0;
+            s_action = i + 1;
+            if (s_task) xTaskNotifyGive(s_task);
+            return true;
+        }
+    return false;
 }
 
 void request_scan()

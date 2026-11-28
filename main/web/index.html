@@ -329,6 +329,8 @@ html[data-scr=oled] .lcd{display:none!important}html:not([data-scr=oled]) .oled{
  <div style="overflow-x:auto"><table class="tbl" id="swt"></table></div>
  <div class="btns" style="margin-top:14px"><input id="swip" placeholder="192.168.1.20" inputmode="decimal" style="max-width:190px">
   <button class="btn alt" onclick="swAdd()">Add miner</button><button class="btn" onclick="swScan()">Scan network</button></div>
+ <div class="btns" style="margin-top:8px"><span class="meta" style="margin-right:4px">Every AxeForge miner in the list:</span><button class="btn alt sm" onclick="swAct('quiet_on')">Quiet hours on</button><button class="btn alt sm" onclick="swAct('quiet_off')">Quiet hours off</button><button class="btn alt sm" onclick="swAct('update')">Update</button><button class="btn alt sm" onclick="swRestart()">Restart</button></div>
+ <p class="note" id="swres" style="display:none"></p>
  <p class="note">Works with AxeForge, AxeOS (Bitaxe) and NerdQAxe stock firmware. This miner polls the others itself, so their pages never have to be opened from here. Scanning checks every address in this miner's /24 network.</p></div>
 <div class="card mb"><h3>Bulk actions (AxeForge peers) <span class="tag" id="swbulk">idle</span></h3>
  <div class="btns">
@@ -354,7 +356,9 @@ individual chips. Instead AxeForge splits the <i>miner's work</i> between pools 
 hashrate as one chip per pool — or uses them as failover.</div>
 <div class="card mb"><h3>Mode</h3>
  <div class="seg" id="pmodeseg"><button data-m="split" class="on">Split by %</button><button data-m="failover">Failover</button></div>
- <p class="note" id="pmodenote"></p></div>
+ <p class="note" id="pmodenote"></p>
+ <div class="switch" id="pautorow" style="display:none"><div><b>Pick the fastest pool</b><span>Instead of the first in the list, mine on the connected pool that hears about new blocks first (less stale work). It needs 3 blocks seen on each, and moves at most once an hour, only for a 300 ms gain. Use it with pools that all pay you, like one pool's regional servers.</span></div><input class="tg" type="checkbox" id="pauto" onchange="act('/api/settings',JSON.stringify({poolauto:this.checked}))"></div>
+ <p class="note" id="pautonote"></p></div>
 <div id="pooleds"></div>
 <div class="switch" id="cwrow" style="display:none"><div><b>A worker for each chip</b><span>Each chip submits under its own worker, like address.chip1, so the pool lists them separately. They all still mine the same job and pay the same address. Stratum V1 and TLS only. A pool that refuses a chip's worker gets that chip's shares under your normal one.</span></div><input class="tg" type="checkbox" id="chipworkers" onchange="act('/api/settings',JSON.stringify({chipworkers:this.checked}))"></div>
 <div class="btns"><button class="btn" onclick="savePools()">Save &amp; reconnect</button><span class="meta">No reboot needed. Weights are normalized across enabled pools.</span></div>
@@ -401,6 +405,25 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div><label>End hour (0–23)</label><input name="schedend" type="number" min="0" max="23"></div>
 <div><label title="0 pauses mining completely overnight">Night power cap (W)</label><input name="schedw" type="number" min="0" max="2000" placeholder="0 = pause"></div>
 <div><label title="0 leaves fan uncapped">Night max fan (%)</label><input name="schedfan" type="number" min="0" max="100" placeholder="0 = uncapped"></div></div></div>
+<div class="card"><h3>Quiet hours <span class="tag" id="quietst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Run quieter at night</b><span>Between these hours the chips run at a lower clock and the fans are capped, for a miner in a bedroom or living room. The tuner pauses and keeps its point for the morning. Near a temperature limit the fans still go to full speed.</span></div><input class="tg" type="checkbox" name="quieton"></div>
+<div class="row" style="margin-top:12px"><div><label>From</label><select name="quietfrom"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div><div><label>Until</label><select name="quietto"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div></div>
+<div class="row"><div><label title="The clock during quiet hours, as a share of the normal (tuned or manual) clock. The voltage stays, so it stays stable.">Clock (% of normal) <span class="rv" id="qcv"></span></label><input type="range" name="quietclk" min="50" max="100" step="5" oninput="qcv.textContent=this.value"></div>
+<div><label title="The fans never run faster than this in quiet hours, unless a chip or the regulator gets close to its limit.">Fans at most (%) <span class="rv" id="qfv"></span></label><input type="range" name="quietfan" min="20" max="100" step="5" oninput="qfv.textContent=this.value"></div></div>
+<div class="row"><div><label title="The screen on the miner during quiet hours. 0 switches it off; a button press still lights it.">Screen at most (%) <span class="rv" id="qsv"></span></label><input type="range" name="quietscr" min="0" max="100" step="5" oninput="qsv.textContent=this.value"></div><div></div></div>
+<p class="note">Uses the time zone of the city under Clock &amp; weather (UTC without one). Nothing changes until the clock is set.</p></div>
+<div class="card"><h3>Solar surplus <span class="tag" id="solarst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Mine on spare solar power</b><span>Reads what your house sends to the grid, in watts, from any URL that returns JSON (Home Assistant, a Shelly EM, your inverter). With enough to spare the miner runs normally; with less it runs slower or stops, as set below. If the reading stops coming, it mines as usual.</span></div><input class="tg" type="checkbox" name="solaron"></div>
+<div class="row" style="margin-top:12px"><div><label>URL</label><input name="solarurl" placeholder="http://192.168.1.50/status"></div><div><label title="Where the watts sit in the JSON, as dotted keys and indexes, for example emeters.0.power.">Path to the number</label><input name="solarpath" placeholder="e.g. emeters.0.power"></div></div>
+<div class="switch"><div><b>The meter counts import as positive</b><span>Switch this on if the number goes up when the house draws from the grid (most energy meters). Off: positive means sending to the grid.</span></div><input class="tg" type="checkbox" name="solarinv"></div>
+<div class="row"><div><label title="Surplus (including what the miner draws now) needed for full power. 0 uses the board's power limit.">Full power from (W)</label><input name="solarfull" type="number" min="0" max="20000" placeholder="0 = the board's limit"></div>
+<div><label title="What the miner does with less surplus. 0 switches the chips off.">With less: clock (% of normal) <span class="rv" id="slv"></span></label><input type="range" name="solarlow" min="0" max="100" step="5" oninput="slv.textContent=this.value==0?'off':this.value"></div></div>
+<p class="note" id="solarinfo">Read every 30 seconds; it switches at most once every 5 minutes.</p></div>
+<div class="card"><h3>Heater mode <span class="tag" id="heatst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Heat when it's cold, save when it's warm</b><span>For a miner that heats a room. Uses the outdoor temperature from the weather: full power at or below the cold point, the reduced clock at or above the warm point, and a smooth step in between.</span></div><input class="tg" type="checkbox" name="heateron"></div>
+<div class="row" style="margin-top:12px"><div><label>Full power at or below (°C)</label><input name="heatcold" type="number" min="-40" max="40"></div><div><label>Reduced at or above (°C)</label><input name="heatwarm" type="number" min="-40" max="45"></div></div>
+<div><label>Reduced clock (% of normal) <span class="rv" id="hev"></span></label><input name="heateco" min="30" max="100" step="5" oninput="hev.textContent=this.value"></div>
+<p class="note">Needs a city under Clock &amp; weather. Without weather for 3 hours it runs at full power.</p></div>
 <div class="card"><h3>Manual point / tuner start</h3><div class="row">
 <div><label title="The chip clock the tuner starts from, or runs at with auto-tune off. Higher needs more voltage and makes more heat; the hard limit is the board&#x27;s stock point, or its envelope with Overclock on. 1 MHz steps.">Frequency (MHz)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" name="freq" min="100" max="750" step="1" style="flex:1" oninput="fnum.value=this.value"><input type="number" id="fnum" min="100" max="750" step="1" style="width:84px" oninput="this.form.freq.value=this.value"></div></div>
 <div><label title="The chip core voltage. Each clock needs enough of it or the chips make errors; more than needed is heat. 5 mV steps.">Core voltage (mV)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" name="mv" min="700" max="1500" step="5" style="flex:1" oninput="mvnum.value=this.value"><input type="number" id="mvnum" min="700" max="1500" step="5" style="width:84px" oninput="this.form.mv.value=this.value"></div></div></div>
@@ -495,6 +518,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="card"><h3>Other connections</h3>
 <div class="kv" id="ethrow"><div>Ethernet</div><div id="neth">--</div></div>
 <p class="note" id="ethnote">A W5500 Ethernet adapter on the NerdQAxe header was found at boot. With a cable plugged in, the miner gets an address over the wire as well, and the setup Wi-Fi stays closed.</p>
+<div class="switch" id="ethonlyrow"><div><b>Ethernet only</b><span>Wi-Fi switches off while the cable is in, and back on as the spare if the cable is pulled. Stops a mesh network moving the miner between radios, which drops its connections for a moment.</span></div><input class="tg" type="checkbox" name="ethonly"></div>
 <div class="switch"><div><b>Bluetooth setup</b><span>While the setup network is open, the miner can also be set up with the free "ESP BLE Provisioning" app (it shows up as PROV_AXEFORGE_XXXX). Bluetooth turns off once Wi-Fi works.</span></div><input class="tg" type="checkbox" name="blesetup"></div>
 <div class="switch" id="baprow"><div><b>Accessory port</b><span>Lets add-ons made for AxeOS (displays, controllers) read and set the miner over the Bitaxe accessory header. Changing it reboots.</span></div><input class="tg" type="checkbox" name="bap"></div></div>
 <div class="btns"><button class="btn">Save Wi-Fi</button></div></form></section>
@@ -505,6 +529,15 @@ hashrate as one chip per pool — or uses them as failover.</div>
  <button class="btn alt sm" id="logpause" onclick="logPaused=!logPaused;this.textContent=logPaused?'Resume':'Pause'">Pause</button>
  <button class="btn alt sm" onclick="logLines=[];renderLog()">Clear</button></span></h3>
  <div class="console" id="console"></div></div>
+<div class="card mb"><h3>History <span class="btns" style="margin:0"><button class="btn alt sm" type="button" onclick="clearInc()">Clear</button></span></h3>
+<p class="note" style="margin-top:0">Kept over restarts: how each boot came about (power cut, brownout, crash), faults and power cuts, watchdog restarts, pool drops and price pauses. The newest 24.</p>
+<div class="kv" id="inc"><div>--</div><div>loading</div></div></div>
+<div class="grid g2 mb">
+<div class="card"><h3>Power supply, 24 h <span class="tag" id="psuhd">--</span></h3><div id="psug" style="height:120px"></div>
+<p class="note">Input voltage under load, every 5 minutes: the line is the average, the shading reaches down to the lowest second. The dashed line is 90 %: dips under it go into the History.</p></div>
+<div class="card"><h3>Chip health <span class="tag" id="hlst">--</span> <span class="btns" style="margin:0"><button class="btn alt sm" type="button" onclick="healthReset()">Relearn</button></span></h3>
+<div class="kv" id="hlt"></div>
+<p class="note">Each chip's error rate, hour by hour. Its normal is learned over its first two days of mining; a chip that makes three times its usual errors over a day gets a notification.</p></div></div>
 <div class="grid g2">
 <div class="card"><h3>Device</h3><div class="kv">
 <div>Board</div><div id="sboard">--</div><div>Firmware</div><div id="sver">--</div><div>Chips</div><div id="schips">--</div><div>Input</div><div id="svin">--</div>
@@ -531,15 +564,16 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div><label>Telegram chat id</label><input id="ntgchat" placeholder="e.g. 123456789"></div></div>
 <label>Per-chip error alert (%, 0 = off)</label><input id="ncerr" type="number" min="0" max="50" step="1" style="max-width:120px">
 <div class="checks" id="nevents"></div>
+<div class="row" style="margin-top:8px"><div><label title="Once a day: average hashrate, shares, best share, energy and cost, the hottest chip and how many entries the History got. Switch it on with Daily report above.">Daily report at</label><select id="nrephour"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div><div></div></div>
 <p class="note">Saved tokens stay hidden; leave a field empty to keep it. Telegram: make a bot with @BotFather, send it a message, then use your chat id.</p>
 <div class="btns"><button class="btn" onclick="saveNotify()">Save</button><button class="btn alt" onclick="act('/api/notify')">Send test</button><button class="btn alt" onclick="clearNotify()">Remove all</button></div></div>
 </div>
-<div class="card" style="margin-top:16px"><form data-f><h3>MQTT &amp; Home Assistant</h3>
-<div class="switch" style="padding-top:0"><div><b>Enable MQTT</b><span>Publishes Home Assistant auto-discovery sensors and a mining pause/resume switch.</span></div><input class="tg" type="checkbox" name="mqtton"></div>
-<div class="row" style="margin-top:8px"><div><label>Broker URL</label><input name="mqtturl" placeholder="mqtt://192.168.1.10:1883"></div>
-<div><label>Username</label><input name="mqttuser" placeholder="optional"></div>
-<div><label>Password</label><input name="mqttpass" type="password" placeholder="leave blank to keep" autocomplete="off"></div></div>
-<div class="btns" style="margin-top:10px"><button class="btn">Save MQTT</button></div></form></div>
+<div class="card" style="margin-top:16px"><h3>Home Assistant <span class="tag" id="mqttst">off</span></h3>
+<form data-f><div class="switch" style="padding-top:0"><div><b>Send to Home Assistant over MQTT</b><span>The miner appears in Home Assistant by itself (MQTT discovery): hashrate, power, temperatures, fan, shares, best share and status, plus switches for quiet hours and heater mode and a restart button.</span></div><input class="tg" type="checkbox" name="mqtton"></div>
+<div class="row" style="margin-top:12px"><div><label title="mqtt://host:1883, or mqtts://host:8883 for TLS">Broker</label><input name="mqtturi" placeholder="mqtt://192.168.1.10:1883" autocomplete="off"></div><div><label>Discovery prefix</label><input name="mqttpre" placeholder="homeassistant"></div></div>
+<div class="row"><div><label>User</label><input name="mqttuser" autocomplete="off"></div><div><label title="Left empty, the saved password is kept.">Password</label><input name="mqttpass" type="password" autocomplete="new-password"></div></div>
+<p class="note" id="mqttinfo">State is sent every 10 seconds.</p>
+<div class="btns"><button class="btn">Save</button></div></form></div>
 <div class="card" style="margin-top:16px"><h3>Backup</h3>
 <p class="note" style="margin-top:0">Saves pools, tuning, screen and every other setting to a file you can load back here or on another miner. Pool logins are in the file, so keep it private. Your Wi-Fi, hostname, Discord and Telegram details stay out of it, and overclocking stays locked after a restore.</p>
 <div class="btns"><button class="btn alt" onclick="backup()">Download settings</button><button class="btn alt" onclick="$('restfile').click()">Restore from file</button><input type="file" id="restfile" accept=".json" hidden onchange="restore(this)"></div></div>
@@ -669,11 +703,41 @@ a.querySelector('.x').addEventListener('click',e=>{e.preventDefault();e.stopProp
 const SRC='https://github.com/IsSasoriDev/AxeForge';
 function tab(t){cur=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t==t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==t));$('title').textContent=titles[t];history.replaceState(null,'','#'+t);
- if(t=='display'){shot();drawCanvas()}if(t=='system'){pollLogs();pollSelftest();loadOtp()}if(t=='swarm')loadSwarm();if(t=='pools')loadScores()}
+ if(t=='display'){shot();drawCanvas()}if(t=='system'){pollLogs();pollSelftest();loadOtp();loadInc();loadPsu();loadHealth()}if(t=='swarm')loadSwarm();if(t=='pools')loadScores()}
 document.querySelectorAll('nav button[data-t]').forEach(b=>{b.onclick=()=>tab(b.dataset.t);b.title=titles[b.dataset.t]});
 function navRail(){const r=document.documentElement.dataset.nav!='rail';document.documentElement.dataset.nav=r?'rail':'';try{localStorage.setItem('af-nav',r?'rail':'')}catch(e){}$('navtog').title=r?'Expand menu':'Collapse menu'}
 if(document.documentElement.dataset.nav=='rail')$('navtog').title='Expand menu';
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3500)}
+async function loadInc(){try{const a=await(await fetch('/api/incidents')).json();const el=$('inc');
+ if(!a.length){el.innerHTML='<div>--</div><div>Nothing recorded yet</div>';return}
+ el.innerHTML=a.map(e=>`<div>${e.t?new Date(e.t*1000).toLocaleString([],{dateStyle:'short',timeStyle:'short'}):'boot + '+dur(e.up)}</div><div><span class="tag">${esc(e.kind)}</span> ${esc(e.text)}</div>`).join('')}catch(e){}}
+async function clearInc(){if(!confirm('Clear the history?'))return;await act('/api/incidents/clear');loadInc()}
+/* ---------------- solar, heater, MQTT, supply graph, chip health, swarm control */
+function solarLive(S){const s=S.solar,st=$('solarst');if(!s||!st)return;
+ st.textContent=!s.on?'off':s.state=='full'?'full power':s.state=='reduced'?'reduced':'paused';st.style.color=s.on&&s.state!='full'?'var(--cyan)':'';
+ $('solarinfo').textContent=!s.on?'Read every 30 seconds; it switches at most once every 5 minutes.':s.error?s.error:s.available!==undefined?`Surplus for the miner: ${s.available} W of the ${s.full} W it needs for full power (grid export ${s.export} W, read ${s.age} s ago).`:'Waiting for the first reading...';
+ const h=$('heatst'),t=S.throttle||{};if(h){const on=document.querySelector('[name=heateron]').checked;h.textContent=!on?'off':t.heater<100?t.heater+'% clock':'full power';h.style.color=on&&t.heater<100?'var(--cyan)':''}
+ const m=S.mqtt,ms=$('mqttst');if(m&&ms){ms.textContent=!m.on?'off':m.connected?'connected':'not connected';ms.style.color=m.on?(m.connected?'var(--green)':'var(--red)'):'';
+  $('mqttinfo').textContent=m.on&&m.error?m.error:m.on&&m.connected?'Topics under '+m.topic+'/. State every 10 seconds.':'State is sent every 10 seconds.'}
+ const pn=$('pautonote');if(pn)pn.textContent=S.poolAuto>=0?'Mining on pool '+(S.poolAuto+1)+', the fastest so far.':''}
+function spark(vals,w,h,lo,hi,col,fillLo){const n=vals.length;if(n<2)return'';const x=i=>(i/(n-1)*w).toFixed(1),y=v=>(h-(v-lo)/(hi-lo||1)*h).toFixed(1);
+ let d='',a='',up=false;vals.forEach((v,i)=>{if(v==null){up=false;return}d+=(up?'L':'M')+x(i)+' '+y(v);up=true});
+ if(fillLo){let top='',bot='';vals.forEach((v,i)=>{if(v!=null&&fillLo[i]!=null){top+=(top?'L':'M')+x(i)+' '+y(v);bot='L'+x(i)+' '+y(fillLo[i])+bot}});if(top)a=`<path d="${top}${bot}Z" fill="${col}" opacity=".18"/>`}
+ return a+`<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`}
+async function loadPsu(){try{const p=await(await fetch('/api/psu')).json();const v=p.avg.filter(x=>x!=null),m=p.min.filter(x=>x!=null);
+ if(!v.length){$('psug').innerHTML='<p class="note">No readings under load yet (one point every 5 minutes).</p>';$('psuhd').textContent='--';return}
+ const nom=p.nominal||12,lo=Math.min(nom*.85,...m),hi=Math.max(nom*1.03,...v),W=600,H=120;
+ const ref=y=>(H-(y-lo)/(hi-lo)*H).toFixed(1);
+ $('psug').innerHTML=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:120px"><line x1="0" x2="${W}" y1="${ref(nom*.9)}" y2="${ref(nom*.9)}" stroke="var(--red)" stroke-dasharray="4 4" opacity=".6"/>${spark(p.avg,W,H,lo,hi,'var(--cyan)',p.min)}</svg>`;
+ const low=Math.min(...m);$('psuhd').textContent='lowest '+low.toFixed(2)+' V';$('psuhd').style.color=low<nom*.9?'var(--red)':''}catch(e){}}
+async function loadHealth(){try{const h=await(await fetch('/api/health')).json();
+ $('hlst').textContent=h.learning?`learning ${h.hours}/${h.learnHours} h`:h.drop?'hashrate low':'watching';$('hlst').style.color=h.drop?'var(--red)':'';
+ const f=v=>v==null?'--':v.toFixed(2)+'%';
+ $('hlt').innerHTML=h.chips.length?h.chips.map((c,i)=>{const bad=c.base!=null&&c.day!=null&&c.day>=1&&c.day>=c.base*3;
+  return `<div>Chip ${i+1}</div><div style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 120 22" preserveAspectRatio="none" style="width:120px;height:22px;flex:none">${spark(c.hours,120,22,0,Math.max(1,...c.hours.filter(x=>x!=null)),bad?'var(--red)':'var(--green)')}</svg><span${bad?' style="color:var(--red)"':''}>now ${f(c.now)} · day ${f(c.day)} · normal ${f(c.base)}</span></div>`}).join(''):'<div>--</div><div>no chips yet</div>'}catch(e){}}
+async function healthReset(){if(!confirm("Forget each chip's normal and learn it again?"))return;await act('/api/health/reset','{}');loadHealth()}
+async function swAct(a){await act('/api/swarm',JSON.stringify({action:a}));setTimeout(loadSwarm,6000)}
+function swRestart(){if(confirm('Restart every other AxeForge miner in the list?'))swAct('restart')}
 async function act(u,body){try{const r=await fetch(u,{method:'POST',body:body||''});const x=await r.text();toast(x);return x}catch(e){toast('Request failed')}}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const hr=g=>g>=1000?[(g/1000).toFixed(2),'TH/s']:[g.toFixed(0),'GH/s'];
@@ -789,10 +853,10 @@ async function tick(){try{S=await (await fetch('/api/status')).json()}catch(e){r
   const DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],d0=new Date().getDay();
   $('wxdays').innerHTML=w.valid&&w.days?w.days.map((d,i)=>`<div style="flex:1;display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;background:var(--track)"><span style="width:28px;height:28px;flex:none">${wxIcon(d.code,true).replace('width="48" height="48"','width="28" height="28"')}</span><div><div class="meta">${i?DN[(d0+i)%7]:'Today'}</div><div><b>${d.tmax.toFixed(0)}°</b> <span class="meta">${d.tmin.toFixed(0)}°</span></div></div></div>`).join(''):'';$('wxc').textContent=w.valid?w.text:'No weather';$('wxl').textContent=w.valid?w.city:w.error};
  $('kup').textContent=dur(S.uptime);$('krssi').innerHTML=S.rssi?wifiSig(S.rssi):S.eth?.up?'Ethernet':'--';$('kboard').textContent=S.board||'--';$('kver').textContent=S.version;updShow(S);{const w=S.watchdog||{};$('kwd').textContent=(w.chain||w.pool)?`${w.chain} chip restart${w.chain==1?'':'s'}, ${w.pool} pool reconnect${w.pool==1?'':'s'}${w.last?' · '+w.last:''}`:'quiet';}
- $('nip').textContent=S.ip||'--';$('ethrow').style.display=$('ethnote').style.display=S.eth?.present?'':'none';$('neth').textContent=S.eth?.up?'connected · '+S.eth.ip:'adapter fitted, no cable';$('hostin').placeholder=S.hostname?S.hostname+' (automatic)':'automatic';$('nrssi').innerHTML=S.rssi?wifiSig(S.rssi):'--';$('npmf').textContent=S.pmf===undefined?'--':S.pmf?'yes (802.11w)':'no, the router doesn\'t offer them';
+ $('nip').textContent=S.ip||'--';$('ethrow').style.display=$('ethnote').style.display=$('ethonlyrow').style.display=S.eth?.present?'':'none';$('neth').textContent=S.eth?.up?'connected · '+S.eth.ip:'adapter fitted, no cable';$('hostin').placeholder=S.hostname?S.hostname+' (automatic)':'automatic';$('nrssi').innerHTML=S.rssi?wifiSig(S.rssi):'--';$('npmf').textContent=S.pmf===undefined?'--':S.pmf?'yes (802.11w)':'no, the router doesn\'t offer them';
  $('sboard').textContent=S.board||'--';$('sver').textContent='AxeForge '+S.version+(S.gitSha?' ('+S.gitSha+')':'')+(S.buildTime?' · '+S.buildTime:'');$('schips').textContent=S.chipsDetected+' × '+(S.asicModel||'BM1370');$('svin').textContent=S.vin.toFixed(2)+' V';
  const ps=S.psu;$('spsu').innerHTML=!ps||ps.level=='unknown'?'measuring…':`<span style="color:${ps.level=='ok'?'var(--green)':ps.level=='weak'?'var(--orange)':'var(--red)'}">${ps.level}</span> · ${ps.load.toFixed(2)} V at ${ps.watts.toFixed(0)} W (${ps.sag.toFixed(1)}% below ${ps.nominal} V)`+(ps.mohm>0?` · ~${ps.mohm.toFixed(0)} mΩ`:'');
- $('otabox').style.display=S.otaPending?'':'none';$('cwrow').style.display=S.asicCount>1?'':'none';priceLive(S.price);energyLive(S.energy);dustLive(S.dust);
+ $('otabox').style.display=S.otaPending?'':'none';$('cwrow').style.display=S.asicCount>1?'':'none';priceLive(S.price);solarLive(S);{const q=$('quietst');q.textContent=S.quiet?'on now':document.querySelector('[name=quieton]').checked?'waiting':'off';q.style.color=S.quiet?'var(--cyan)':''}energyLive(S.energy);dustLive(S.dust);
  $('svout').textContent=S.vout.toFixed(3)+' V · '+S.iout.toFixed(1)+' A';$('sfan2').textContent=S.fan2Rpm+' rpm';$('sheap').textContent=(S.freeHeap/1024|0)+' kB';$('sup').textContent=dur(S.uptime)+(S.resetReason?' (last reset: '+S.resetReason+')':'');
  if(S.resetCounts){const rc=S.resetCounts;$('sresets').textContent=`power ${rc.poweron} · brownout ${rc.brownout} · wdt ${rc.wdt} · panic ${rc.panic}`}
  if(navv!==S.ip+S.version){navv=S.ip+S.version;
@@ -820,6 +884,7 @@ async function loadSwarm(){try{SW=await (await fetch('/api/swarm')).json()}catch
  const b=M.reduce((a,m)=>m.best>a.best?m:a,{best:0});$('swbest').textContent=b.best?sfx(b.best):'--';$('swbestby').textContent=b.best?(b.self?'this miner':b.name||b.ip):'';
  $('swscan').textContent=SW.scanning?'scanning…':'updates every 15 s';
  if($('swbulk'))$('swbulk').textContent=SW.bulk||'idle';
+ {const r=$('swres');r.style.display=SW.acting||SW.actionResult?'':'none';r.textContent=SW.acting?'Sending...':SW.actionResult||''}
  const up=s=>s>=86400?(s/86400|0)+'d '+(s/3600%24|0)+'h':(s/3600|0)+'h '+(s/60%60|0)+'m';
  $('swt').innerHTML='<tr><th>Miner</th><th>Model</th><th class="r">Hashrate</th><th class="r">Temp</th><th class="r">Power</th><th class="r">Shares</th><th class="r">Best</th><th class="r">Uptime</th><th></th></tr>'+
   M.map(m=>{const x=hr(m.hashrate);return `<tr class="${m.online?'':'off'}"><td><span class="dot ${m.online?'ok':''}" style="display:inline-block;margin-right:8px"></span>`+
@@ -858,7 +923,7 @@ async function loadCfg(){cfg=await (await fetch('/api/settings')).json();applyTh
  $('baprow').style.display=cfg.hasBap?'':'none';$('otaguard').checked=!!cfg.otaguard;$('autoupd').checked=!!cfg.autoupdate;$('chipworkers').checked=!!cfg.chipworkers;$('quietsh').checked=!!cfg.quietShares;
  if($('apitokst')){$('apitokst').textContent=cfg.apiTokenSet?'set':'off';$('apitok').value='';$('apitok').placeholder=cfg.apiTokenSet?'saved (hidden), enter new to replace':'enter new token'}
  {const pu=document.querySelector('[name=priceurl]');pu.value='';pu.placeholder=cfg.priceurlSet?'saved (hidden) · type to replace':'https://example.com/price.json'}$('chiprow').style.display=cfg.chipClock?'':'none';goalUi();priceUi();
- notifyForm();pagesFrom(cfg.pages)}
+ notifyForm();pagesFrom(cfg.pages);$('pauto').checked=!!cfg.poolauto;{const su=document.querySelector('[name=solarurl]');su.value='';su.placeholder=cfg.solarurlSet?'saved (hidden) · type to replace':'http://192.168.1.50/status'}{const mp=document.querySelector('[name=mqttpass]');mp.value='';mp.placeholder=cfg.mqttpassSet?'saved (hidden)':''}}
 document.querySelectorAll('form[data-f]').forEach(f=>f.onsubmit=e=>{e.preventDefault();const d={};
  f.querySelectorAll('[name]').forEach(el=>{d[el.name]=el.type=='checkbox'?el.checked:(el.type=='range'||el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value});
  act('/api/settings',JSON.stringify(d)).then(loadCfg)});
@@ -877,7 +942,7 @@ function priceLive(p){if(!p)return;const st=$('pricest');
  $('pbars').innerHTML=sl.map(x=>x===null?'<i style="height:0"></i>':`<i class="${x>p.max?'hi':''}" style="height:${Math.max(2,100*(x-lo)/(hi-lo))}%" title="${x} ct/kWh"></i>`).join('')}
 
 /* ---------------- backup */
-const NOBACKUP=['ssid','hostname','wpass','limits','overclock','discordSet','tgSet','tgchat','hasBap','hasEth','vrSupported','chipClock','jobmsDefault','priceurlSet'];
+const NOBACKUP=['solarurlSet','mqttpassSet','mqtturi','mqttuser','ssid','hostname','wpass','limits','overclock','discordSet','tgSet','tgchat','hasBap','hasEth','vrSupported','chipClock','jobmsDefault','priceurlSet'];
 async function backup(){const [s,p]=await Promise.all([fetch('/api/settings').then(r=>r.json()),fetch('/api/pools').then(r=>r.json())]);
  NOBACKUP.forEach(k=>delete s[k]);
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({axeforge:S.version,board:S.board,settings:s,pools:p},null,1)],{type:'application/json'}));
@@ -964,7 +1029,7 @@ async function testPool(i){const p=P.pools[i];if(!p||!p.url)return toast('Enter 
  toast('Testing '+p.url+':'+p.port+'...');await act('/api/pools/test',JSON.stringify({url:p.url,port:p.port,proto:p.proto}))}
 function setMode(m){P.mode=m;document.querySelectorAll('#pmodeseg button').forEach(b=>b.classList.toggle('on',b.dataset.m==m));
  $('pmodenote').textContent=m=='split'?'Every enabled pool gets jobs in proportion to its weight. Shares go to the pool whose job found them.':'All work goes to the first connected pool in the list; the next one takes over if it drops.';
- document.querySelectorAll('.wrow').forEach(e=>e.style.display=m=='split'?'':'none')}
+ document.querySelectorAll('.wrow').forEach(e=>e.style.display=m=='split'?'':'none');$('pautorow').style.display=m=='failover'?'':'none'}
 document.querySelectorAll('#pmodeseg button').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
 function renderPools(){$('pooleds').innerHTML=P.pools.map((p,i)=>`<div class="pool ${p.enabled?'':'off'}" id="pe${i}">
  <div class="hd"><span class="dot" id="pd${i}"></span><b>Pool ${i+1}${i==0?' · primary':''}</b><span class="tag" id="ps${i}"></span>
@@ -988,7 +1053,7 @@ function poolLive(){if(!S.pools)return;S.pools.forEach((p,i)=>{const d=$('pd'+i)
 async function savePools(){await act('/api/pools',JSON.stringify(P))}
 
 /* ---------------- screen preview + pages */
-const PAGES={d:'Dashboard',c:'Clock & weather',b:'Blocks & mempool',p:'Pools',x:'ASIC chips',s:'System (setup QR)',u:'Custom 1',v:'Custom 2'};
+const PAGES={d:'Dashboard',c:'Clock & weather',b:'Blocks & mempool',p:'Pools',x:'ASIC chips',s:'System (setup QR)',u:'Custom 1',v:'Custom 2',h:'History',r:'Bitcoin price',l:'Lottery ticket'};
 let order=[];
 function pagesFrom(str){const on=(str||'').split('').filter(c=>PAGES[c]);if(!on.includes('s'))on.push('s');
  order=[...on.map(k=>({k,on:true})),...Object.keys(PAGES).filter(k=>!on.includes(k)).map(k=>({k,on:false}))];renderPages()}
@@ -1139,13 +1204,13 @@ async function pollSelftest(){clearTimeout(stTimer);let r;try{r=await (await fet
  $('stbtn').disabled=r.running;if(r.running)stTimer=setTimeout(pollSelftest,2000)}
 
 /* ---------------- notifications */
-const NEV=[[1,'Block found'],[2,'New best share'],[4,'Faults and power cuts'],[8,'No pool for 5 minutes'],[16,'Miner started'],[32,'Time to clean the heatsink']];
+const NEV=[[1,'Block found'],[2,'New best share'],[4,'Faults and power cuts'],[8,'No pool for 5 minutes'],[16,'Miner started'],[32,'Time to clean the heatsink'],[64,'Daily report']];
 function notifyForm(){$('nevents').innerHTML=NEV.map(([b,n])=>`<label><input type="checkbox" data-b="${b}" ${cfg.notify&b?'checked':''}>${n}</label>`).join('');
  $('ndiscord').value='';$('ndiscord').placeholder=cfg.discordSet?'saved (hidden), paste a new one to replace':'https://discord.com/api/webhooks/...';
- $('ntgtoken').value='';$('ntgtoken').placeholder=cfg.tgSet?'saved (hidden)':'123456789:AA...';$('ntgchat').value=cfg.tgchat||'';$('ncerr').value=cfg.cerrWarn??5}
+ $('ntgtoken').value='';$('ntgtoken').placeholder=cfg.tgSet?'saved (hidden)':'123456789:AA...';$('ntgchat').value=cfg.tgchat||'';$('ncerr').value=cfg.cerrWarn??5;$('nrephour').value=cfg.rephour??8}
 async function saveNotify(){const box=document.querySelectorAll('#nevents input');let n=0;box.forEach(e=>{if(e.checked)n|=+e.dataset.b});
  // no switches drawn (the settings didn't load): leave the saved events alone (#91)
- const body={discord:$('ndiscord').value.trim(),tgtoken:$('ntgtoken').value.trim(),tgchat:$('ntgchat').value.trim(),cerrWarn:+$('ncerr').value||0};if(box.length)body.notify=n;
+ const body={discord:$('ndiscord').value.trim(),tgtoken:$('ntgtoken').value.trim(),tgchat:$('ntgchat').value.trim(),cerrWarn:+$('ncerr').value||0,rephour:+$('nrephour').value};if(box.length)body.notify=n;
  if(box.length&&!n&&!confirm('Every event is switched off: only test messages will be sent. Save anyway?'))return;
  await act('/api/settings',JSON.stringify(body));loadCfg()}
 async function clearNotify(){if(!confirm('Remove the Discord webhook and the Telegram bot?'))return;await act('/api/settings',JSON.stringify({notifyClear:true}));loadCfg()}

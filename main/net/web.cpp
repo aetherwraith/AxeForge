@@ -19,6 +19,11 @@
 
 #include "asic/bm13xx.h"
 #include "core/identify.h"
+#include "core/incidents.h"
+#include "core/health.h"
+#include "core/throttle.h"
+#include "net/mqtt.h"
+#include "net/solar.h"
 #include "core/board.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
@@ -35,7 +40,6 @@
 #include "mining/miner.h"
 #include "mining/work.h"
 #include "net/mempool.h"
-#include "net/mqtt_ha.h"
 #include "net/weather.h"
 #include "net/swarm.h"
 #include "net/wifi.h"
@@ -291,6 +295,7 @@ static esp_err_t status_get(httpd_req_t *req)
         cJSON_AddNumberToObject(wd, "pool", g_state.wd_pool);
         cJSON_AddStringToObject(wd, "last", g_state.wd_last);
     }
+    cJSON_AddBoolToObject(r, "quiet", g_state.quiet);
     {
         const psu::State &p = psu::state();
         cJSON *po = cJSON_AddObjectToObject(r, "psu");
@@ -304,6 +309,16 @@ static esp_err_t status_get(httpd_req_t *req)
         cJSON_AddNumberToObject(po, "mohm", p.ohms * 1000);
     }
     cJSON_AddItemToObject(r, "price", price::json());
+    cJSON_AddItemToObject(r, "solar", solar::json());
+    cJSON_AddItemToObject(r, "mqtt", mqtt::json());
+    {
+        const uint8_t tp = throttle::pct();
+        cJSON *th = cJSON_AddObjectToObject(r, "throttle");
+        cJSON_AddNumberToObject(th, "pct", tp);
+        cJSON_AddStringToObject(th, "why", tp < 100 ? throttle::why() : "");
+        cJSON_AddNumberToObject(th, "heater", throttle::heater_pct());
+    }
+    cJSON_AddNumberToObject(r, "poolAuto", g_state.pool_auto);
     cJSON_AddItemToObject(r, "dust", dust::json());
     cJSON_AddBoolToObject(r, "overclocked", gates::active());
     cJSON_AddItemToObject(r, "energy", energy::json());
@@ -542,10 +557,33 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "pricesrc", c.price_src);
     cJSON_AddStringToObject(r, "pricezone", c.price_zone);
     cJSON_AddBoolToObject(r, "priceurlSet", c.price_url[0] != 0);  // may hold a token: never sent back
+    cJSON_AddBoolToObject(r, "solaron", c.solar_on);
+    cJSON_AddBoolToObject(r, "solarurlSet", c.solar_url[0] != 0);  // may hold a token too
+    cJSON_AddStringToObject(r, "solarpath", c.solar_path);
+    cJSON_AddBoolToObject(r, "solarinv", c.solar_invert);
+    cJSON_AddNumberToObject(r, "solarfull", c.solar_full_w);
+    cJSON_AddNumberToObject(r, "solarlow", c.solar_low_pct);
+    cJSON_AddBoolToObject(r, "heateron", c.heater_on);
+    cJSON_AddNumberToObject(r, "heatcold", c.heater_cold_c);
+    cJSON_AddNumberToObject(r, "heatwarm", c.heater_warm_c);
+    cJSON_AddNumberToObject(r, "heateco", c.heater_eco_pct);
+    cJSON_AddBoolToObject(r, "poolauto", c.pool_auto);
+    cJSON_AddBoolToObject(r, "mqtton", c.mqtt_on);
+    cJSON_AddStringToObject(r, "mqtturi", c.mqtt_uri);
+    cJSON_AddStringToObject(r, "mqttuser", c.mqtt_user);
+    cJSON_AddBoolToObject(r, "mqttpassSet", c.mqtt_pass[0] != 0);  // never sent back
+    cJSON_AddStringToObject(r, "mqttpre", c.mqtt_prefix);
     cJSON_AddStringToObject(r, "pricepath", c.price_path);
     cJSON_AddNumberToObject(r, "pricemax", c.price_max);
     cJSON_AddNumberToObject(r, "eprice", c.energy_price);
     cJSON_AddStringToObject(r, "currency", c.currency);
+    cJSON_AddBoolToObject(r, "quieton", c.quiet_on);
+    cJSON_AddNumberToObject(r, "quietfrom", c.quiet_from);
+    cJSON_AddNumberToObject(r, "quietto", c.quiet_to);
+    cJSON_AddNumberToObject(r, "quietclk", c.quiet_clock_pct);
+    cJSON_AddNumberToObject(r, "quietfan", c.quiet_fan_pct);
+    cJSON_AddNumberToObject(r, "quietscr", c.quiet_screen_pct);
+    cJSON_AddNumberToObject(r, "rephour", c.report_hour);
     cJSON_AddNumberToObject(r, "fantgt", c.fan_target_c);
     cJSON_AddNumberToObject(r, "tchipc", c.tuner_chip_c);
     cJSON_AddNumberToObject(r, "tvrc", c.tuner_vr_c);
@@ -590,16 +628,13 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddBoolToObject(r, "hasBap", HAS_BAP);
     cJSON_AddBoolToObject(r, "blesetup", c.ble_setup);
     cJSON_AddBoolToObject(r, "hasEth", HAS_ETH);
-    cJSON_AddBoolToObject(r, "mqtton", c.mqtt_on);
-    cJSON_AddStringToObject(r, "mqtturl", c.mqtt_url);
-    cJSON_AddStringToObject(r, "mqttuser", c.mqtt_user);
-    cJSON_AddBoolToObject(r, "mqttpassSet", c.mqtt_pass[0] != 0);
     cJSON_AddBoolToObject(r, "apiTokenSet", c.api_token[0] != 0);
     cJSON_AddBoolToObject(r, "schedon", c.sched_on);
     cJSON_AddNumberToObject(r, "schedsh", c.sched_start_h);
     cJSON_AddNumberToObject(r, "schedend", c.sched_end_h);
     cJSON_AddNumberToObject(r, "schedw", c.sched_power_w);
     cJSON_AddNumberToObject(r, "schedfan", c.sched_fan_max);
+    cJSON_AddBoolToObject(r, "ethonly", c.eth_only);
     cJSON *lim = cJSON_AddObjectToObject(r, "limits");
     cJSON_AddNumberToObject(lim, "minFreq", AF_MIN_FREQ_MHZ);
     cJSON_AddNumberToObject(lim, "maxFreq", gates::max_freq());
@@ -692,12 +727,21 @@ static void reboot_task(void *)
     esp_restart();
 }
 
+static void reboot_because(const char *why);
+
 static void schedule_reboot(httpd_req_t *req)
 {
-    char ip[48];
+    char ip[48], why[sizeof(s_restart_note.why)];
     peer_ip(req, ip, sizeof(ip));
-    snprintf(s_restart_note.why, sizeof(s_restart_note.why), "%s %s from %s",
-             http_method_str((enum http_method) req->method), req->uri, ip);
+    snprintf(why, sizeof(why), "%s %s from %s", http_method_str((enum http_method) req->method), req->uri, ip);
+    reboot_because(why);
+}
+
+// Restarts in the background (the reply, or an MQTT ack, still goes out) and
+// leaves `why` for the next boot's log and History.
+static void reboot_because(const char *why)
+{
+    snprintf(s_restart_note.why, sizeof(s_restart_note.why), "%s", why);
     s_restart_note.magic = RESTART_NOTE_MAGIC;
     ESP_LOGW(TAG, "restart requested: %s", s_restart_note.why);
     // shutdown + logging needs >2 kB. Short on internal RAM, the PSRAM stack will do
@@ -712,8 +756,10 @@ static void schedule_reboot(httpd_req_t *req)
 
 static esp_err_t settings_post(httpd_req_t *req)
 {
-    char *body = recv_body(req, 1536);
-    if (!body) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty");
+    // on the heap: the Tuning form alone (price, solar, heater, quiet hours) is
+    // past 1.5 kB, and one recv could return only part of it
+    char *body = recv_body(req, 4096);
+    if (!body) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "empty or too long");
     cJSON *j = json_parse(body);
     free(body);
     if (!j) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad json");
@@ -880,7 +926,7 @@ static esp_err_t settings_post(httpd_req_t *req)
                  (*p >= 'A' && *p <= 'Z');
         if (ok) snprintf(c.tg_chat, sizeof(c.tg_chat), "%s", cv->valuestring);
     }
-    c.notify_events = (uint8_t) get_int(j, "notify", c.notify_events, 0, 0x3f);
+    c.notify_events = (uint8_t) get_int(j, "notify", c.notify_events, 0, 0x7f);
     cJSON *at = cJSON_GetObjectItem(j, "apiToken");
     if (cJSON_IsString(at)) snprintf(c.api_token, sizeof(c.api_token), "%s", at->valuestring);
     cJSON *ep = cJSON_GetObjectItem(j, "eprice");
@@ -890,25 +936,25 @@ static esp_err_t settings_post(httpd_req_t *req)
     if (bap_on != c.bap_on) reboot = true;  // the port is opened at boot
     c.bap_on = bap_on;
     c.ble_setup = get_bool(j, "blesetup", c.ble_setup);
+    const bool eth_only_was = c.eth_only;
+    c.eth_only = get_bool(j, "ethonly", c.eth_only);
     c.ota_guard = get_bool(j, "otaguard", c.ota_guard);
     c.auto_update = get_bool(j, "autoupdate", c.auto_update);
 
-    // MQTT & Home Assistant
-    bool mqtt_on = get_bool(j, "mqtton", c.mqtt_on);
-    bool mqtt_changed = mqtt_on != c.mqtt_on;
-    c.mqtt_on = mqtt_on;
-    mqtt_changed |= copy_str(j, "mqtturl", c.mqtt_url, sizeof(c.mqtt_url));
-    mqtt_changed |= copy_str(j, "mqttuser", c.mqtt_user, sizeof(c.mqtt_user));
-    cJSON *mp = cJSON_GetObjectItem(j, "mqttpass");
-    if (cJSON_IsString(mp) && mp->valuestring[0]) {
-        mqtt_changed |= copy_str(j, "mqttpass", c.mqtt_pass, sizeof(c.mqtt_pass));
-    }
-    if (mqtt_changed) mqtt_ha::reconfigure();
     c.sched_on = get_bool(j, "schedon", c.sched_on);
     c.sched_start_h = (uint8_t) get_int(j, "schedsh", c.sched_start_h, 0, 23);
     c.sched_end_h = (uint8_t) get_int(j, "schedend", c.sched_end_h, 0, 23);
     c.sched_power_w = (uint16_t) get_int(j, "schedw", c.sched_power_w, 0, 2000);
     c.sched_fan_max = (uint8_t) get_int(j, "schedfan", c.sched_fan_max, 0, 100);
+
+    // quiet hours
+    c.quiet_on = get_bool(j, "quieton", c.quiet_on);
+    c.quiet_from = (uint8_t) get_int(j, "quietfrom", c.quiet_from, 0, 23);
+    c.quiet_to = (uint8_t) get_int(j, "quietto", c.quiet_to, 0, 23);
+    c.quiet_clock_pct = (uint8_t) get_int(j, "quietclk", c.quiet_clock_pct, 50, 100);
+    c.quiet_fan_pct = (uint8_t) get_int(j, "quietfan", c.quiet_fan_pct, 20, 100);
+    c.quiet_screen_pct = (uint8_t) get_int(j, "quietscr", c.quiet_screen_pct, 0, 100);
+    c.report_hour = (uint8_t) get_int(j, "rephour", c.report_hour, 0, 23);
 
     // electricity price
     c.price_on = get_bool(j, "priceon", c.price_on);
@@ -929,9 +975,52 @@ static esp_err_t settings_post(httpd_req_t *req)
     cJSON *pm = cJSON_GetObjectItem(j, "pricemax");
     if (cJSON_IsNumber(pm) && pm->valuedouble > -1000 && pm->valuedouble < 100000) c.price_max = (float) pm->valuedouble;
 
+    // solar surplus
+    c.solar_on = get_bool(j, "solaron", c.solar_on);
+    {
+        char su[sizeof(c.solar_url)];
+        snprintf(su, sizeof(su), "%s", c.solar_url);
+        if (copy_str(j, "solarurl", su, sizeof(su)) && su[0]) {  // empty keeps the saved one
+            if (valid_base_url(su)) snprintf(c.solar_url, sizeof(c.solar_url), "%s", su);
+            else ESP_LOGW(TAG, "solar URL ignored: needs http:// or https:// and a host");
+        }
+    }
+    copy_str(j, "solarpath", c.solar_path, sizeof(c.solar_path));
+    c.solar_invert = get_bool(j, "solarinv", c.solar_invert);
+    c.solar_full_w = (uint16_t) get_int(j, "solarfull", c.solar_full_w, 0, 20000);
+    c.solar_low_pct = (uint8_t) get_int(j, "solarlow", c.solar_low_pct, 0, 100);
+    // heater mode
+    c.heater_on = get_bool(j, "heateron", c.heater_on);
+    c.heater_cold_c = (int8_t) get_int(j, "heatcold", c.heater_cold_c, -40, 40);
+    c.heater_warm_c = (int8_t) get_int(j, "heatwarm", c.heater_warm_c, -40, 45);
+    c.heater_eco_pct = (uint8_t) get_int(j, "heateco", c.heater_eco_pct, 30, 100);
+    c.pool_auto = get_bool(j, "poolauto", c.pool_auto);
+    // Home Assistant (MQTT)
+    bool mqtt_changed = false;
+    {
+        const bool was_on = c.mqtt_on;
+        char uri[sizeof(c.mqtt_uri)], user[sizeof(c.mqtt_user)], pre[sizeof(c.mqtt_prefix)];
+        snprintf(uri, sizeof(uri), "%s", c.mqtt_uri);
+        snprintf(user, sizeof(user), "%s", c.mqtt_user);
+        snprintf(pre, sizeof(pre), "%s", c.mqtt_prefix);
+        c.mqtt_on = get_bool(j, "mqtton", c.mqtt_on);
+        copy_str(j, "mqtturi", c.mqtt_uri, sizeof(c.mqtt_uri));
+        copy_str(j, "mqttuser", c.mqtt_user, sizeof(c.mqtt_user));
+        copy_str(j, "mqttpre", c.mqtt_prefix, sizeof(c.mqtt_prefix));
+        if (!c.mqtt_prefix[0]) snprintf(c.mqtt_prefix, sizeof(c.mqtt_prefix), "homeassistant");
+        char mp[sizeof(c.mqtt_pass)] = "";
+        bool pass_new = copy_str(j, "mqttpass", mp, sizeof(mp)) && mp[0];  // empty keeps the saved one
+        if (pass_new) snprintf(c.mqtt_pass, sizeof(c.mqtt_pass), "%s", mp);
+        mqtt_changed = was_on != c.mqtt_on || strcmp(uri, c.mqtt_uri) || strcmp(user, c.mqtt_user) ||
+                       strcmp(pre, c.mqtt_prefix) || pass_new;
+    }
+
     cJSON_Delete(j);
     settings::save();
     price::refresh_now();
+    solar::refresh_now();
+    if (mqtt_changed) mqtt::reconfigure();
+    if (eth_only_was != c.eth_only) wifi::eth_changed();  // apply now, cable in or not
     if (workers_changed) pools::reconfigure();  // workers are authorized on connect
     if (retune && c.autotune) tuner::restart();
     if (wx_changed) weather::refresh_now();
@@ -1002,6 +1091,22 @@ static esp_err_t energy_post(httpd_req_t *req)
 {
     energy::reset_totals();
     return httpd_resp_sendstr(req, "Energy totals reset.");
+}
+
+static esp_err_t incidents_get(httpd_req_t *req) { return send_json(req, incidents::json()); }
+static esp_err_t health_get(httpd_req_t *req) { return send_json(req, health::json()); }
+static esp_err_t psu_get(httpd_req_t *req) { return send_json(req, psu::history_json()); }
+
+static esp_err_t health_reset_post(httpd_req_t *req)
+{
+    health::reset();
+    return httpd_resp_sendstr(req, "Learning each chip's normal again over the next two days.");
+}
+
+static esp_err_t incidents_clear_post(httpd_req_t *req)
+{
+    incidents::clear();
+    return httpd_resp_sendstr(req, "History cleared.");
 }
 
 static esp_err_t ota_keep_post(httpd_req_t *req)
@@ -1294,6 +1399,9 @@ static esp_err_t swarm_post(httpd_req_t *req)
         msg = swarm::add(v->valuestring) ? "Miner added." : "Not added: invalid address, duplicate or list full.";
     else if (cJSON_IsString(v = cJSON_GetObjectItem(j, "remove")))
         msg = swarm::remove(v->valuestring) ? "Miner removed." : "Not in the list.";
+    else if (cJSON_IsString(v = cJSON_GetObjectItem(j, "action")))
+        msg = swarm::request_action(v->valuestring) ? "Sent to the other AxeForge miners, answers below in a few seconds."
+                                                    : "Not sent: unknown action, or one is still running.";
     else if (cJSON_IsTrue(cJSON_GetObjectItem(j, "scan"))) {
         swarm::request_scan();
         msg = "Scanning the network, this takes about 20 seconds.";
@@ -1661,6 +1769,8 @@ static esp_err_t api_guard(httpd_req_t *req)
 
 namespace web {
 
+void restart(const char *why) { reboot_because(why); }
+
 const char *previous_restart()
 {
     static char prev[sizeof(s_restart_note.why)];
@@ -1782,7 +1892,7 @@ void start()
     httpd_handle_t h = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 40;
+    cfg.max_uri_handlers = 44;
     cfg.recv_wait_timeout = 15;
     cfg.send_wait_timeout = 10;
     cfg.max_open_sockets = 8;
@@ -1828,6 +1938,11 @@ void start()
         {"/api/notify", HTTP_POST, notify_post, NULL},
         {"/api/otp", HTTP_GET, otp_get, NULL},
         {"/api/otp", HTTP_POST, otp_post, NULL},
+        {"/api/incidents", HTTP_GET, incidents_get, NULL},
+        {"/api/incidents/clear", HTTP_POST, incidents_clear_post, NULL},
+        {"/api/health", HTTP_GET, health_get, NULL},
+        {"/api/health/reset", HTTP_POST, health_reset_post, NULL},
+        {"/api/psu", HTTP_GET, psu_get, NULL},
     };
     for (auto u : uris) {
         if (strncmp(u.uri, "/api/", 5) == 0) {
