@@ -39,11 +39,11 @@ static float full_w()
     return w ? (float) w : gates::max_power();
 }
 
-static bool fetch(const char *url, const char *path, bool invert)
+static bool fetch_val(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len)
 {
     char *body = http::get(url, BODY_MAX, 8000, true);
     if (!body) {
-        snprintf(s_err, sizeof(s_err), "The URL didn't answer");
+        snprintf(err, err_len, "The URL didn't answer");
         return false;
     }
     cJSON *j = json_parse(body);
@@ -51,11 +51,16 @@ static bool fetch(const char *url, const char *path, bool invert)
     float v = json_number(json_walk(j, path));
     cJSON_Delete(j);
     if (isnan(v)) {
-        snprintf(s_err, sizeof(s_err), "No number at \"%.40s\"", path);
+        snprintf(err, err_len, "No number at \"%.40s\"", path);
         return false;
     }
-    s_export = invert ? -v : v;
+    *out_w = invert ? -v : v;
     return true;
+}
+
+static bool fetch(const char *url, const char *path, bool invert)
+{
+    return fetch_val(url, path, invert, &s_export, s_err, sizeof(s_err));
 }
 
 static void solar_task(void *)
@@ -126,6 +131,17 @@ bool want_pause()
 {
     const Settings &c = settings::get();
     return c.solar_on && s_low && !c.solar_low_pct;
+}
+
+float export_w() { return s_export; }
+
+bool test(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len)
+{
+    if (!url || !url[0]) {
+        snprintf(err, err_len, "No solar URL provided");
+        return false;
+    }
+    return fetch_val(url, path ? path : "", invert, out_w, err, err_len);
 }
 
 cJSON *json()

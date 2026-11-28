@@ -13,6 +13,9 @@ void start();
 void refresh_now();
 uint8_t clock_pct();  // 100 = no limit
 bool want_pause();    // low surplus and the low setting is "off"
+float export_w();     // latest grid export in W (NAN if unavailable)
 // {"on","export","available","full","state","age","error"} for the web UI
 cJSON *json();
+// One-shot test fetch for /api/solar/test; returns HTTP-ready status string.
+bool test(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len);
 }

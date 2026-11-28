@@ -12,6 +12,7 @@
 #include "asic/bm13xx.h"
 #include "core/board.h"
 #include "core/gates.h"
+#include "core/psu.h"
 #include "core/quiet.h"
 #include "core/throttle.h"
 #include "core/settings.h"
@@ -336,12 +337,13 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
             bool near_thermal = r.tmax > chip_ceiling() - THERMAL_MARGIN_C ||
                                 r.vrmax > vr_ceiling() - THERMAL_MARGIN_C;
             bool near_power = r.pmax > power_ceiling() * 0.95f;
+            bool psu_bad = psu::state().level == psu::Level::Bad;
             bool at_hold = held(f + FREQ_STEP) != f + FREQ_STEP;
-            if (near_thermal || near_power || at_hold || f + FREQ_STEP > gates::max_freq()) {
-                note(near_power ? "Power ceiling reached" : near_thermal ? "Thermal ceiling reached"
+            if (near_thermal || near_power || psu_bad || at_hold || f + FREQ_STEP > gates::max_freq()) {
+                note(psu_bad ? "PSU droop limit reached" : near_power ? "Power ceiling reached" : near_thermal ? "Thermal ceiling reached"
                                 : at_hold                ? "Held after a fault"
                                                          : "Max freq reached");
-                wall(near_power ? TunerWall::Power : near_thermal ? TunerWall::Thermal : at_hold ? TunerWall::Hold : TunerWall::Gate, f, mv);
+                wall(psu_bad || near_power ? TunerWall::Power : near_thermal ? TunerWall::Thermal : at_hold ? TunerWall::Hold : TunerWall::Gate, f, mv);
                 return true;
             }
             f += FREQ_STEP;
@@ -555,6 +557,10 @@ static void tuner_task(void *)
             // voltage it has now (less clock at the same voltage is always stable).
             // When it ends, the branches below put the normal point back.
             if (board::is_powered()) {
+                if (asic::offset_total() != 0) {
+                    int8_t zero[AF_NUM_ASICS] = {};
+                    asic::set_chip_offsets(zero, true);  // keep per-chip offsets off while throttled
+                }
                 uint16_t normal = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t qf = board::clamp_freq(held((uint16_t) (normal * pct / 100)));
                 if (board::freq_mhz() != qf) apply(qf, board::core_mv());

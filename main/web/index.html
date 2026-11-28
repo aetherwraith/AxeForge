@@ -418,7 +418,8 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="switch"><div><b>The meter counts import as positive</b><span>Switch this on if the number goes up when the house draws from the grid (most energy meters). Off: positive means sending to the grid.</span></div><input class="tg" type="checkbox" name="solarinv"></div>
 <div class="row"><div><label title="Surplus (including what the miner draws now) needed for full power. 0 uses the board's power limit.">Full power from (W)</label><input name="solarfull" type="number" min="0" max="20000" placeholder="0 = the board's limit"></div>
 <div><label title="What the miner does with less surplus. 0 switches the chips off.">With less: clock (% of normal) <span class="rv" id="slv"></span></label><input type="range" name="solarlow" min="0" max="100" step="5" oninput="slv.textContent=this.value==0?'off':this.value"></div></div>
-<p class="note" id="solarinfo">Read every 30 seconds; it switches at most once every 5 minutes.</p></div>
+<p class="note" id="solarinfo">Read every 30 seconds; it switches at most once every 5 minutes.</p>
+<div class="btns" style="margin-top:8px"><button type="button" class="btn alt sm" onclick="testSolar()">Test solar URL</button><span class="meta" id="solartest"></span></div></div>
 <div class="card"><h3>Heater mode <span class="tag" id="heatst">off</span></h3>
 <div class="switch" style="padding-top:0"><div><b>Heat when it's cold, save when it's warm</b><span>For a miner that heats a room. Uses the outdoor temperature from the weather: full power at or below the cold point, the reduced clock at or above the warm point, and a smooth step in between.</span></div><input class="tg" type="checkbox" name="heateron"></div>
 <div class="row" style="margin-top:12px"><div><label>Full power at or below (°C)</label><input name="heatcold" type="number" min="-40" max="40"></div><div><label>Reduced at or above (°C)</label><input name="heatwarm" type="number" min="-40" max="45"></div></div>
@@ -502,6 +503,8 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="card"><h3>Mempool feed</h3>
 <div class="switch"><div><b>Show mined &amp; upcoming blocks</b><span>Recent blocks, projected next blocks and fees, every 60 s.</span></div><input class="tg" type="checkbox" name="mempool"></div>
 <label title="A mempool.space-compatible API, for a self-hosted instance. Leave empty for mempool.space.">API base URL</label><input name="mpurl" placeholder="https://mempool.space">
+<div class="row" style="margin-top:8px"><div><label title="Send a notification when the fast fee drops to or below this (sat/vB). 0 = off.">Fee alert (sat/vB)</label><input name="mpfee" type="number" min="0" max="10000" placeholder="0 = off"></div>
+<div><label title="Send a notification when a block is mined by a pool matching this text (e.g. Ocean, CKPool).">Tracked pool alert</label><input name="mppool" placeholder="e.g. Ocean"></div></div>
 <p class="note">Use your own node's mempool instance here (e.g. http://umbrel.local:3006) to keep this private.</p></div>
 <div class="btns"><button class="btn">Save</button></div></form></section>
 
@@ -927,6 +930,10 @@ async function loadCfg(){cfg=await (await fetch('/api/settings')).json();applyTh
 document.querySelectorAll('form[data-f]').forEach(f=>f.onsubmit=e=>{e.preventDefault();const d={};
  f.querySelectorAll('[name]').forEach(el=>{d[el.name]=el.type=='checkbox'?el.checked:(el.type=='range'||el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value});
  act('/api/settings',JSON.stringify(d)).then(loadCfg)});
+async function testSolar(){const f=document.querySelector('#tuning form');$('solartest').textContent='testing...';
+ const r=await fetch('/api/solar/test',{method:'POST',headers:{'X-AxeForge':'1','Content-Type':'application/json',...(SESS?{'X-AxeForge-Session':SESS}:{})},
+  body:JSON.stringify({solarurl:f.solarurl.value.trim(),solarpath:f.solarpath.value.trim(),solarinv:f.solarinv.checked})});
+ $('solartest').textContent=await r.text()}
 
 /* ---------------- tuning goal & electricity price */
 function goalUi(){const g=+$('tgoal').value;$('pcaprow').style.display=g==1?'':'none';
@@ -1205,7 +1212,7 @@ async function pollSelftest(){clearTimeout(stTimer);let r;try{r=await (await fet
  $('stbtn').disabled=r.running;if(r.running)stTimer=setTimeout(pollSelftest,2000)}
 
 /* ---------------- notifications */
-const NEV=[[1,'Block found'],[2,'New best share'],[4,'Faults and power cuts'],[8,'No pool for 5 minutes'],[16,'Miner started'],[32,'Time to clean the heatsink'],[64,'Daily report']];
+const NEV=[[1,'Block found'],[2,'New best share'],[4,'Faults and power cuts'],[8,'No pool for 5 minutes'],[16,'Miner started'],[32,'Time to clean the heatsink'],[64,'Daily report'],[128,'Mempool fee / pool block']];
 function notifyForm(){$('nevents').innerHTML=NEV.map(([b,n])=>`<label><input type="checkbox" data-b="${b}" ${cfg.notify&b?'checked':''}>${n}</label>`).join('');
  $('ndiscord').value='';$('ndiscord').placeholder=cfg.discordSet?'saved (hidden), paste a new one to replace':'https://discord.com/api/webhooks/...';
  $('ntgtoken').value='';$('ntgtoken').placeholder=cfg.tgSet?'saved (hidden)':'123456789:AA...';$('ntgchat').value=cfg.tgchat||'';$('ncerr').value=cfg.cerrWarn??5;$('nrephour').value=cfg.rephour??8}

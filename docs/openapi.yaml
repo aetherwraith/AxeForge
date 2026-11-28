@@ -83,12 +83,14 @@ components:
         h24: {type: boolean}
         mempool: {type: boolean}
         mpurl: {type: string, description: mempool server, e.g. https://mempool.space}
+        mpfee: {type: integer, description: 'alert when fast fee <= this (sat/vB), 0 = off'}
+        mppool: {type: string, description: 'alert when a mined block pool matches this substring'}
         paymode: {type: integer, description: 'payout check: 0 warn, 1 hold back work'}
         payfee: {type: integer, description: 'highest pool fee accepted, 0-100 %'}
         jobms: {type: integer, description: 'new job for the chips every N ms, 0 = default'}
         vrhz: {type: integer, description: 'version-rolling speed, Hz, 0 = default; BM1370 only'}
         tgchat: {type: string}
-        notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started, 32 clean the heatsink, 64 daily report'}
+        notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started, 32 clean the heatsink, 64 daily report, 128 mempool alerts'}
         bap: {type: boolean, description: the accessory port; reboots}
         blesetup: {type: boolean, description: Bluetooth Wi-Fi setup while in setup mode}
         ethonly: {type: boolean, description: 'Wi-Fi off while the Ethernet cable is in (on again without it)'}

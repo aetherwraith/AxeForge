@@ -83,6 +83,8 @@ struct Settings {
     // mempool.space (or a self-hosted instance)
     bool mempool_on = true;
     char mempool_url[64] = "https://mempool.space";
+    uint16_t mempool_fee_alert = 0;  // alert when fast fee <= this (sat/vB), 0 = off
+    char mempool_pool_alert[32] = ""; // alert when a mined block matches this pool substring
 
     // solo payout check: 0 = warn only, 1 = don't mine on a pool whose coinbase
     // doesn't pay the address in its username (or keeps more than payout_max_fee %)
@@ -174,6 +176,7 @@ struct Settings {
 #define NOTIFY_BOOT 0x10
 #define NOTIFY_MAINTENANCE 0x20  // clean the heatsink
 #define NOTIFY_REPORT 0x40       // the daily report (off by default)
+#define NOTIFY_MEMPOOL 0x80      // mempool fee-drop / tracked-pool block alerts
 
 namespace settings {
 void load();

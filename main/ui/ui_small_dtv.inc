@@ -259,7 +259,11 @@ static void dtv_build(lv_obj_t *scr)
     s_banner_lbl = label(s_banner, &lv_font_montserrat_12, lv_color_hex(0xffffff), "");
     lv_obj_center(s_banner_lbl);
     lv_obj_add_flag(s_banner, LV_OBJ_FLAG_HIDDEN);
-    dtv_build_splash(scr);
+    static bool s_booted = false;
+    if (!s_booted) {
+        s_booted = true;
+        dtv_build_splash(scr);
+    }
 }
 
 static void dtv_show_page()

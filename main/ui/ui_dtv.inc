@@ -336,7 +336,11 @@ static void b_build(lv_obj_t *scr)
     s_banner_lbl = label(s_banner, &lv_font_montserrat_14, lv_color_hex(0xffffff), "");
     lv_obj_center(s_banner_lbl);
     lv_obj_add_flag(s_banner, LV_OBJ_FLAG_HIDDEN);
-    b_build_splash(scr);
+    static bool s_booted = false;
+    if (!s_booted) {
+        s_booted = true;
+        b_build_splash(scr);
+    }
 }
 
 static void b_show_page()

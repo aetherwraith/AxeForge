@@ -1,5 +1,6 @@
 #include "web.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -35,6 +36,7 @@
 #include "core/psu.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "core/throttle.h"
 #include "core/tuner.h"
 #include "hw/purifier.h"
 #include "mining/miner.h"
@@ -543,6 +545,8 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "disptype", c.display_type);
     cJSON_AddBoolToObject(r, "mempool", c.mempool_on);
     cJSON_AddStringToObject(r, "mpurl", c.mempool_url);
+    cJSON_AddNumberToObject(r, "mpfee", c.mempool_fee_alert);
+    cJSON_AddStringToObject(r, "mppool", c.mempool_pool_alert);
     cJSON_AddBoolToObject(r, "atune", c.autotune);
     cJSON_AddNumberToObject(r, "freq", c.freq_mhz);
     cJSON_AddNumberToObject(r, "mv", c.core_mv);
@@ -893,6 +897,8 @@ static esp_err_t settings_post(httpd_req_t *req)
     // strip a trailing slash so "/api/..." can be appended
     size_t ml = strlen(c.mempool_url);
     if (ml && c.mempool_url[ml - 1] == '/') c.mempool_url[ml - 1] = 0;
+    c.mempool_fee_alert = (uint16_t) get_int(j, "mpfee", c.mempool_fee_alert, 0, 10000);
+    copy_str(j, "mppool", c.mempool_pool_alert, sizeof(c.mempool_pool_alert));
     // solo payout check and chip timing: picked up live
     c.payout_mode = (uint8_t) get_int(j, "paymode", c.payout_mode, 0, 1);
     c.payout_max_fee = (uint8_t) get_int(j, "payfee", c.payout_max_fee, 0, 100);
@@ -1060,7 +1066,9 @@ static esp_err_t metrics_get(httpd_req_t *req)
     ADD("axeforge_power_watts %.2f\naxeforge_input_volts %.3f\naxeforge_core_volts %.3f\naxeforge_core_amps %.2f\n", s.pin, s.vin, s.vout, s.iout);
     ADD("axeforge_chip_temp_max_celsius %.1f\naxeforge_vr_temp_celsius %.1f\n", s.chip_temp_max, s.vr_temp);
     ADD("axeforge_frequency_mhz %u\naxeforge_core_mv %u\naxeforge_uptime_seconds %lu\n", s.freq_mhz, s.core_mv, (unsigned long) s.uptime_s);
-    ADD("axeforge_mining %d\naxeforge_overclocked %d\n", s.status == SysStatus::Mining, gates::active());
+    ADD("axeforge_mining %d\naxeforge_overclocked %d\naxeforge_throttle_pct %u\n", s.status == SysStatus::Mining, gates::active(), throttle::pct());
+    const float sx = solar::export_w();
+    if (!isnan(sx)) ADD("axeforge_solar_export_watts %.1f\n", sx);
     ADD("axeforge_shares_accepted_total %lu\naxeforge_shares_rejected_total %lu\naxeforge_blocks_found_total %lu\naxeforge_best_difficulty %.0f\n",
         (unsigned long) s.shares_accepted, (unsigned long) s.shares_rejected, (unsigned long) s.blocks_found, s.best_diff);
     for (int i = 0; i < 2; i++) ADD("axeforge_fan_rpm{fan=\"%d\"} %u\naxeforge_fan_percent{fan=\"%d\"} %u\n", i + 1, s.fan_rpm[i], i + 1, s.fan_duty[i]);
@@ -1258,6 +1266,28 @@ static esp_err_t pools_test_post(httpd_req_t *req)
     bool ok = pools::test_connect(host, (uint16_t) port, (uint8_t) proto, &ms);
     char msg[160];
     snprintf(msg, sizeof(msg), ok ? "Connected to %s:%d in %d ms." : "Could not connect to %s:%d.", host, port, ms);
+    return httpd_resp_sendstr(req, msg);
+}
+
+static esp_err_t solar_test_post(httpd_req_t *req)
+{
+    char *body = recv_body(req, 512);
+    cJSON *j = body ? json_parse(body) : nullptr;
+    free(body);
+    if (!j) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad json");
+    char url[128] = "", path[40] = "";
+    copy_str(j, "solarurl", url, sizeof(url));
+    copy_str(j, "solarpath", path, sizeof(path));
+    bool inv = get_bool(j, "solarinv", settings::get().solar_invert);
+    cJSON_Delete(j);
+    if (!url[0]) snprintf(url, sizeof(url), "%s", settings::get().solar_url);
+    if (!path[0]) snprintf(path, sizeof(path), "%s", settings::get().solar_path);
+    float w = 0;
+    char err[64] = "", msg[128];
+    if (solar::test(url, path, inv, &w, err, sizeof(err)))
+        snprintf(msg, sizeof(msg), "Read %.0f W export.", w);
+    else
+        snprintf(msg, sizeof(msg), "%s", err);
     return httpd_resp_sendstr(req, msg);
 }
 
@@ -1930,6 +1960,7 @@ void start()
         {"/api/pools", HTTP_GET, pools_get, NULL},
         {"/api/pools", HTTP_POST, pools_post, NULL},
         {"/api/pools/test", HTTP_POST, pools_test_post, NULL},
+        {"/api/solar/test", HTTP_POST, solar_test_post, NULL},
         {"/api/logs", HTTP_GET, logs_get, NULL},
         {"/api/screen.bmp", HTTP_GET, screen_get, NULL},
         {"/api/page", HTTP_POST, page_post, NULL},

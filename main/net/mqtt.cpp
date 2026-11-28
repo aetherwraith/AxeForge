@@ -16,6 +16,8 @@
 #include "core/board_config.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "core/throttle.h"
+#include "net/solar.h"
 #include "net/web.h"
 #include "net/wifi.h"
 
@@ -102,6 +104,8 @@ static void announce()
         {"best_session", "Best share since boot", "best_session", "", "", "mdi:trophy-outline"},
         {"uptime", "Uptime", "uptime", "s", "duration", ""},
         {"status", "Status", "status", "", "", "mdi:state-machine"},
+        {"throttle_pct", "Clock throttle", "throttle_pct", "%", "", "mdi:speedometer"},
+        {"solar_export", "Solar export", "solar_export", "W", "power", ""},
     };
     for (const S &s : sensors) announce_one("sensor", s.id, s.name, s.key, s.unit, s.cls, s.icon, dev);
     announce_one("switch", "quiet", "Quiet hours", "quiet_on", "", "", "mdi:weather-night", dev);
@@ -124,15 +128,18 @@ static void publish_state()
     const MinerState &s = g_state;
     const Settings &c = settings::get();
     const float th = s.hashrate_ghs / 1000.0f;
-    char js[512], t[64];
+    char js[576], t[64];
+    const float sx = solar::export_w();
     snprintf(js, sizeof(js),
              "{\"hashrate\":%.3f,\"power\":%.1f,\"chip_temp\":%.1f,\"vr_temp\":%.1f,\"fan\":%u,\"efficiency\":%.1f,"
              "\"frequency\":%u,\"vin\":%.2f,\"shares\":%lu,\"best\":%.0f,\"best_session\":%.0f,\"uptime\":%lu,"
-             "\"status\":\"%s\",\"quiet_on\":\"%s\",\"heater_on\":\"%s\",\"quiet_now\":%s}",
+             "\"status\":\"%s\",\"quiet_on\":\"%s\",\"heater_on\":\"%s\",\"quiet_now\":%s,"
+             "\"throttle_pct\":%u,\"solar_export\":%.0f}",
              th, isnan(s.pin) ? 0 : s.pin, s.chip_temp_max, s.vr_temp, s.fan_pct,
              th > 0.01f && !isnan(s.pin) ? s.pin / th : 0, s.freq_mhz, isnan(s.vin) ? 0 : s.vin,
              (unsigned long) s.shares_accepted, s.best_diff, s.session_best, (unsigned long) s.uptime_s,
-             status_name(s.status), c.quiet_on ? "ON" : "OFF", c.heater_on ? "ON" : "OFF", s.quiet ? "true" : "false");
+             status_name(s.status), c.quiet_on ? "ON" : "OFF", c.heater_on ? "ON" : "OFF", s.quiet ? "true" : "false",
+             throttle::pct(), isnan(sx) ? 0.0f : roundf(sx));
     topic(t, sizeof(t), "state");
     esp_mqtt_client_publish(s_client, t, js, 0, 0, 0);
 }
@@ -226,6 +233,7 @@ static bool start_client()
 static void mqtt_task(void *)
 {
     uint32_t last_state = 0;
+    char last_ip[16] = "";
     while (true) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(STATE_S * 1000));
         const Settings &c = settings::get();
@@ -237,6 +245,10 @@ static void mqtt_task(void *)
         }
         if (want && !s_client) start_client();
         if (!s_client || !s_connected) continue;
+        if (g_state.ip[0] && strcmp(last_ip, g_state.ip) != 0) {
+            snprintf(last_ip, sizeof(last_ip), "%s", g_state.ip);
+            s_announce = true;  // keep HA device configuration_url current
+        }
         if (s_announce) {
             s_announce = false;
             announce();

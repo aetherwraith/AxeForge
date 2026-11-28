@@ -13,6 +13,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/notify.h"
 #include "net/wifi.h"
 #include "core/json_util.h"  // depth-limited parse for untrusted JSON
 
@@ -168,6 +169,30 @@ static void mempool_task(void *)
                 next.error[0] = 0;
                 g_state.mempool = next;
                 ESP_LOGI(TAG, "tip %lu, next block ~%.1f sat/vB", (unsigned long) next.mined[0].height, next.next[0].median_fee);
+                static bool s_fee_alerted = false;
+                if (cfg.mempool_fee_alert > 0 && next.fee_fast > 0) {
+                    if (!s_fee_alerted && next.fee_fast <= cfg.mempool_fee_alert) {
+                        notify::post(NOTIFY_MEMPOOL, "Mempool fast fee dropped to %.1f sat/vB (<= %u)",
+                                     next.fee_fast, cfg.mempool_fee_alert);
+                        s_fee_alerted = true;
+                    } else if (s_fee_alerted && next.fee_fast > cfg.mempool_fee_alert * 1.25f + 2.0f) {
+                        s_fee_alerted = false;
+                    }
+                } else {
+                    s_fee_alerted = false;
+                }
+                static uint32_t s_last_pool_h = 0;
+                if (next.mined[0].height > 0) {
+                    if (s_last_pool_h == 0) {
+                        s_last_pool_h = next.mined[0].height;
+                    } else if (next.mined[0].height > s_last_pool_h) {
+                        s_last_pool_h = next.mined[0].height;
+                        if (cfg.mempool_pool_alert[0] && strcasestr(next.mined[0].pool, cfg.mempool_pool_alert)) {
+                            notify::post(NOTIFY_MEMPOOL, "Block #%lu mined by %s (%.2f BTC fees)",
+                                         (unsigned long) next.mined[0].height, next.mined[0].pool, next.mined[0].fees_btc);
+                        }
+                    }
+                }
             } else {
                 snprintf(g_state.mempool.error, sizeof(g_state.mempool.error), "Can't reach %.30s", cfg.mempool_url);
                 wait = 20;
