@@ -207,7 +207,7 @@ struct MinerState {
     char wd_last[72] = "";    // what the watchdog last did, for the web UI
     int8_t pool_auto = -1;    // failover auto-pick: the pool it chose, -1 = none
     bool quiet = false;
-    uint32_t fan_test_until = 0;  // uptime: the self-test wants both fans at 100 % until then       // quiet hours are on now (lower clock, capped fans)
+    uint32_t fan_test_until = 0;  // uptime: the self-test wants both fans at 100 % until then
     uint16_t fan_rpm[2] = {};
     uint8_t fan_pct = 0;
     uint8_t fan_duty[2] = {};

@@ -190,14 +190,21 @@ static void note_new_block(Pool &p, const uint8_t prev[32])
 // Publishes a new template and wakes the job task on clean jobs.
 static void publish(Pool &p, StratumJob &j, const char *coinb1_hex, const char *coinb2_hex)
 {
+    char *c1 = dup_str(coinb1_hex);
+    char *c2 = dup_str(coinb2_hex);
+    if ((coinb1_hex && !c1) || (coinb2_hex && !c2)) {
+        free(c1);
+        free(c2);
+        return;
+    }
     p.work_s = g_state.uptime_s;
     note_new_block(p, j.prev_hash_raw);
     xSemaphoreTake(p.lock, portMAX_DELAY);
     free(p.job.coinb1);
     free(p.job.coinb2);
     p.job = j;
-    p.job.coinb1 = dup_str(coinb1_hex);
-    p.job.coinb2 = dup_str(coinb2_hex);
+    p.job.coinb1 = c1;
+    p.job.coinb2 = c2;
     p.have_job = true;
     p.gen++;
     if (j.clean) p.clean = true;
@@ -539,7 +546,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
             start = nl + 1;
         }
         fill = strlen(start);
-        memmove(buf, start, fill + 1);
+        if (start != buf) memmove(buf, start, fill + 1);
         if (fill >= V1_RX_BUF - 1) {
             fill = 0;
             discard_line = true;

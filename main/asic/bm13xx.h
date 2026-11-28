@@ -114,7 +114,8 @@ void set_chip_offsets(const int8_t *mhz, bool write);
 int chip_offset(int chip);  // what the chip runs at now, relative to the chain
 int offset_total();         // sum over the detected chips, for the expected hashrate
 
-// Returns the asic job id (slot) used.
+// Returns the asic job id (slot) for a counter, and sends a job.
+uint8_t job_slot(uint32_t counter);
 uint8_t send_job(uint32_t counter, AsicJob &job);
 // Blocks up to timeout_ms for one 11-byte response.
 bool receive(AsicResult &out, int timeout_ms);

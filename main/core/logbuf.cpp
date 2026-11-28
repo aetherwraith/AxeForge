@@ -17,8 +17,17 @@ static vprintf_like_t s_orig;
 
 static void append(const char *s, size_t n)
 {
+    if (!n || !s_cap) return;
+    const size_t mask = s_cap - 1;  // RING_SIZE and RING_SIZE/4 are powers of two
+    if (n >= s_cap) {
+        s += n - s_cap;
+        n = s_cap;
+    }
     portENTER_CRITICAL(&s_mux);
-    for (size_t i = 0; i < n; i++) s_ring[(s_head + i) % s_cap] = s[i];
+    const size_t pos = s_head & mask;
+    const size_t first = s_cap - pos < n ? s_cap - pos : n;
+    memcpy(s_ring + pos, s, first);
+    if (n > first) memcpy(s_ring, s + first, n - first);
     s_head += n;
     portEXIT_CRITICAL(&s_mux);
 }
@@ -78,7 +87,11 @@ uint32_t read(uint32_t since, char *out, size_t max)
         since = head - (max - 1);
         n = max - 1;
     }
-    for (size_t i = 0; i < n; i++) out[i] = s_ring[(since + i) % s_cap];
+    const size_t mask = s_cap - 1;
+    const size_t pos = since & mask;
+    const size_t first = s_cap - pos < n ? s_cap - pos : n;
+    memcpy(out, s_ring + pos, first);
+    if (n > first) memcpy(out + first, s_ring, n - first);
     portEXIT_CRITICAL(&s_mux);
     out[n] = 0;
     return head;

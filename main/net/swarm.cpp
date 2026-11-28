@@ -393,7 +393,8 @@ static int collect_af_peers(char ips[][16], int max_n)
     int n = 0;
     Lock l;
     for (int i = 0; i < s_count && n < max_n; i++) {
-        if (s_peers[i].online && strcmp(s_peers[i].kind, "AxeForge") == 0)
+        if (s_peers[i].online && strcmp(s_peers[i].kind, "AxeForge") == 0 &&
+            (!g_state.ip[0] || strcmp(s_peers[i].ip, g_state.ip) != 0))
             snprintf(ips[n++], 16, "%s", s_peers[i].ip);
     }
     return n;

@@ -95,27 +95,6 @@ static bool fetch_energy_charts(const char *zone)
     return true;
 }
 
-// "a.b.0.c": object keys and array indexes
-static cJSON *walk(cJSON *o, const char *path)
-{
-    char key[40];
-    while (o && *path) {
-        size_t k = strcspn(path, ".");
-        if (k >= sizeof(key)) return NULL;
-        memcpy(key, path, k);
-        key[k] = 0;
-        path += k + (path[k] == '.');
-        if (cJSON_IsArray(o)) {
-            char *end;
-            long i = strtol(key, &end, 10);
-            o = *end ? NULL : cJSON_GetArrayItem(o, (int) i);
-        } else {
-            o = cJSON_GetObjectItem(o, key);
-        }
-    }
-    return o;
-}
-
 static bool fetch_url(const char *url, const char *path)
 {
     char *body = http::get(url, BODY_MAX);
@@ -125,20 +104,13 @@ static bool fetch_url(const char *url, const char *path)
     }
     cJSON *j = json_parse(body);
     free(body);
-    cJSON *v = walk(j, path);
-    float p = NAN;
-    if (cJSON_IsNumber(v)) p = (float) v->valuedouble;
-    else if (cJSON_IsString(v)) {
-        char *end;
-        p = strtof(v->valuestring, &end);
-        if (end == v->valuestring) p = NAN;
-    }
+    float val = json_number(json_walk(j, path));
     cJSON_Delete(j);
-    if (isnan(p)) {
+    if (isnan(val)) {
         snprintf(s_err, sizeof(s_err), "No number at \"%.40s\"", path);
         return false;
     }
-    s_now = p;
+    s_now = val;
     return true;
 }
 

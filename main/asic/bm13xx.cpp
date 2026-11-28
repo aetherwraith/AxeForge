@@ -704,16 +704,21 @@ void set_difficulty_mask(uint32_t difficulty)
 
 uint32_t difficulty_mask() { return s_diff_mask; }
 
-uint8_t send_job(uint32_t counter, AsicJob &job)
+uint8_t job_slot(uint32_t counter)
 {
 #if AF_ASIC_BM1397
     // 32 slots, 4 apart: the result carries the midstate index in the low 2 bits
-    job.job_id = (counter * 4) & 0x7f;
+    return (counter * 4) & 0x7f;
 #elif AF_ASIC_BM1366
-    job.job_id = (counter * 8) & 0x7f;  // the BM1366 reports it back with the small-core id in the low 3 bits
+    return (counter * 8) & 0x7f;  // the BM1366 reports it back with the small-core id in the low 3 bits
 #else
-    job.job_id = (counter * 24) & 0x7f;
+    return (counter * 24) & 0x7f;
 #endif
+}
+
+uint8_t send_job(uint32_t counter, AsicJob &job)
+{
+    job.job_id = job_slot(counter);
 #if !AF_ASIC_BM1397
     job.num_midstates = 1;  // the BM1397's count comes from work::build
 #endif

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <strings.h>
 #include "esp_app_desc.h"
+#include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
@@ -51,18 +52,26 @@ static void announce_one(const char *kind, const char *id, const char *name, con
     topic(st, sizeof(st), "state");
     int n = snprintf(cfg, sizeof(cfg), "{\"name\":\"%s\",\"uniq_id\":\"%s_%s\",\"avty_t\":\"%s/avail\",%s", name,
                      g_state.hostname, id, s_base, dev);
+    auto append = [&](const char *fmt, ...) {
+        if (n < 0 || n >= (int) sizeof(cfg) - 1) return;
+        va_list ap;
+        va_start(ap, fmt);
+        int w = vsnprintf(cfg + n, sizeof(cfg) - (size_t) n, fmt, ap);
+        va_end(ap);
+        if (w > 0) n += (w < (int) sizeof(cfg) - n) ? w : (int) sizeof(cfg) - 1 - n;
+    };
     if (!strcmp(kind, "sensor")) {
-        n += snprintf(cfg + n, sizeof(cfg) - n, ",\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.%s }}\"", st, key);
-        if (unit[0]) n += snprintf(cfg + n, sizeof(cfg) - n, ",\"unit_of_meas\":\"%s\",\"stat_cla\":\"measurement\"", unit);
+        append(",\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.%s }}\"", st, key);
+        if (unit[0]) append(",\"unit_of_meas\":\"%s\",\"stat_cla\":\"measurement\"", unit);
     } else {
         snprintf(cmd, sizeof(cmd), "%s/%s/set", s_base, id);
-        n += snprintf(cfg + n, sizeof(cfg) - n, ",\"cmd_t\":\"%s\"", cmd);
+        append(",\"cmd_t\":\"%s\"", cmd);
         if (!strcmp(kind, "switch"))
-            n += snprintf(cfg + n, sizeof(cfg) - n, ",\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.%s }}\"", st, key);
+            append(",\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.%s }}\"", st, key);
     }
-    if (dev_class[0]) n += snprintf(cfg + n, sizeof(cfg) - n, ",\"dev_cla\":\"%s\"", dev_class);
-    if (icon[0]) n += snprintf(cfg + n, sizeof(cfg) - n, ",\"ic\":\"%s\"", icon);
-    snprintf(cfg + n, sizeof(cfg) - n, "}");
+    if (dev_class[0]) append(",\"dev_cla\":\"%s\"", dev_class);
+    if (icon[0]) append(",\"ic\":\"%s\"", icon);
+    append("}");
     esp_mqtt_client_publish(s_client, t, cfg, 0, 1, 1);
 }
 
@@ -189,6 +198,7 @@ static bool start_client()
     topic(will, sizeof(will), "avail");
     esp_mqtt_client_config_t cfg = {};
     cfg.broker.address.uri = c.mqtt_uri;
+    cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.credentials.username = c.mqtt_user[0] ? c.mqtt_user : nullptr;
     cfg.credentials.authentication.password = c.mqtt_pass[0] ? c.mqtt_pass : nullptr;
     cfg.credentials.client_id = g_state.hostname;

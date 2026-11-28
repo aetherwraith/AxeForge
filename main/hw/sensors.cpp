@@ -161,7 +161,13 @@ int detect()
     return found;
 }
 
-int count() { return s_emc_ok ? EMC_N : detect(); }
+int count()
+{
+    static int s_cached = -1;
+    if (s_emc_ok) return EMC_N;
+    if (s_cached < 0) s_cached = detect();
+    return s_cached;
+}
 
 float asic_area(int index)
 {
@@ -319,7 +325,13 @@ int detect()
     return ok ? 1 : 0;
 }
 
-int count() { return s_emc_ok ? 1 : detect(); }
+int count()
+{
+    static int s_cached = -1;
+    if (s_emc_ok) return 1;
+    if (s_cached < 0) s_cached = detect();
+    return s_cached;
+}
 
 float asic_area(int index)
 {

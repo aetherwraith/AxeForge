@@ -276,11 +276,9 @@ static void refresh_widget(Widget &w)
         break;
     }
     case WType::Chart: {
-        static uint16_t s_last_head = 0xffff;
-        static lv_obj_t *s_last_chart = nullptr;
-        if (s.history_head == s_last_head && w.aux == s_last_chart) break;
-        s_last_head = s.history_head;
-        s_last_chart = w.aux;
+        const uintptr_t tag = (uintptr_t) s.history_head + 1;
+        if ((uintptr_t) lv_obj_get_user_data(w.aux) == tag) break;
+        lv_obj_set_user_data(w.aux, (void *) tag);
         float vmax = 1;
         for (int i = 0; i < AF_HISTORY_LEN; i++)
             if (s.history[i] > vmax) vmax = s.history[i];

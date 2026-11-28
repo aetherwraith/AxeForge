@@ -8,6 +8,6 @@
 namespace mqtt {
 void start();
 void reconfigure();  // settings changed: reconnect with the new broker
-// {"on","connected","broker","error"} for the web UI
+// {"on","connected","topic","error"} for the web UI
 cJSON *json();
 }

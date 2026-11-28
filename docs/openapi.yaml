@@ -524,7 +524,6 @@ paths:
                       vrSupported: {type: boolean, description: vrhz has an effect on this board}
                       discordSet: {type: boolean}
                       tgSet: {type: boolean}
-                      mqttpassSet: {type: boolean}
                       apiTokenSet: {type: boolean}
                       hasBap: {type: boolean, description: the board has the accessory port}
                       hasEth: {type: boolean, description: the build drives a W5500 Ethernet adapter}
@@ -561,8 +560,8 @@ paths:
       description: |
         Send only the keys to change; the keys are in the request schema. A new goal, limit,
         `chiptune` or `overclock` starts a new tuner search.
-        Wi-Fi, hostname, theme, screen type and the accessory port reboot the miner; the rest
-        applies right away.
+        Wi-Fi, hostname, screen type and the accessory port reboot the miner; the rest
+        applies right away (including theme).
       requestBody:
         content:
           application/json:
@@ -575,10 +574,9 @@ paths:
                     discord: {type: string, description: Discord webhook URL}
                     tgtoken: {type: string, description: Telegram bot token}
                     apiToken: {type: string, description: Read-only Bearer token for automation/monitoring}
-                    mqttpass: {type: string, description: MQTT broker password (write-only)}
                     priceurl: {type: string, description: your own price URL (pricesrc 1)}
                     solarurl: {type: string, description: 'URL returning JSON with the grid export in W; empty keeps the saved one'}
-                    mqttpass: {type: string, description: MQTT broker password; empty keeps the saved one}
+                    mqttpass: {type: string, description: MQTT broker password (write-only); empty keeps the saved one}
                     notifyClear: {type: boolean, description: clear the notification list}
                     overclock: {type: boolean, description: 'true needs confirm as well, and a board with overclock.available; false always works'}
                     confirm: {type: string, enum: [OVERCLOCK]}

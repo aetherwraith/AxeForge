@@ -16,3 +16,18 @@ Ideas and enhancements beyond the current feature set:
 
 5. **Fleet-Wide Swarm Actions**
    - Broadcast profile presets, `identify` blink, or staged firmware updates across selected AxeForge peers from one device.
+
+6. **Unified Schedule & Quiet Hours Profile**
+   - Consolidate Night Schedule (`sched_*`) and Quiet Hours (`quiet_*`) into a single schedule/throttle profile with shared local time, unified fan/clock limits, and clean UI precedence.
+
+7. **Throttle Reason Badge & Full Telemetry**
+   - Show a compact Quiet / Solar / Heater / Price throttle badge on the display header and export `throttle_pct` and `solar_export` to MQTT and Prometheus `/api/metrics`.
+
+8. **MQTT HA Re-Announce & Live `/api/solar/test`**
+   - Re-publish Home Assistant MQTT discovery on IP or Wi-Fi/Ethernet link changes, and add a `POST /api/solar/test` endpoint to test JSON paths on demand.
+
+9. **Regulator Droop Guard & Proportional `chip_off` Scaling**
+   - Guard `tuner::climb()` against PSU `Bad` / `vout` droop, and zero/scale per-chip `chip_off` offsets while `throttle::pct() < 100`.
+
+10. **Persistent Swarm `http::Session` & Embedded UI Polish**
+    - Reuse persistent `http::Session` connections for known AxeForge swarm peers to reduce lwIP socket churn, skip the DTV boot splash on `auto_theme` rebuilds, and add change-guarded LVGL text/bar helpers.

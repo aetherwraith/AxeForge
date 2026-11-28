@@ -422,7 +422,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="card"><h3>Heater mode <span class="tag" id="heatst">off</span></h3>
 <div class="switch" style="padding-top:0"><div><b>Heat when it's cold, save when it's warm</b><span>For a miner that heats a room. Uses the outdoor temperature from the weather: full power at or below the cold point, the reduced clock at or above the warm point, and a smooth step in between.</span></div><input class="tg" type="checkbox" name="heateron"></div>
 <div class="row" style="margin-top:12px"><div><label>Full power at or below (°C)</label><input name="heatcold" type="number" min="-40" max="40"></div><div><label>Reduced at or above (°C)</label><input name="heatwarm" type="number" min="-40" max="45"></div></div>
-<div><label>Reduced clock (% of normal) <span class="rv" id="hev"></span></label><input name="heateco" min="30" max="100" step="5" oninput="hev.textContent=this.value"></div>
+<div><label>Reduced clock (% of normal) <span class="rv" id="hev"></span></label><input type="range" name="heateco" min="30" max="100" step="5" oninput="hev.textContent=this.value"></div>
 <p class="note">Needs a city under Clock &amp; weather. Without weather for 3 hours it runs at full power.</p></div>
 <div class="card"><h3>Manual point / tuner start</h3><div class="row">
 <div><label title="The chip clock the tuner starts from, or runs at with auto-tune off. Higher needs more voltage and makes more heat; the hard limit is the board&#x27;s stock point, or its envelope with Overclock on. 1 MHz steps.">Frequency (MHz)</label><div style="display:flex;gap:8px;align-items:center"><input type="range" name="freq" min="100" max="750" step="1" style="flex:1" oninput="fnum.value=this.value"><input type="number" id="fnum" min="100" max="750" step="1" style="width:84px" oninput="this.form.freq.value=this.value"></div></div>
@@ -1055,14 +1055,15 @@ async function savePools(){await act('/api/pools',JSON.stringify(P))}
 /* ---------------- screen preview + pages */
 const PAGES={d:'Dashboard',c:'Clock & weather',b:'Blocks & mempool',p:'Pools',x:'ASIC chips',s:'System (setup QR)',u:'Custom 1',v:'Custom 2',h:'History',r:'Bitcoin price',l:'Lottery ticket'};
 let order=[];
-function pagesFrom(str){const on=(str||'').split('').filter(c=>PAGES[c]);if(!on.includes('s'))on.push('s');
- order=[...on.map(k=>({k,on:true})),...Object.keys(PAGES).filter(k=>!on.includes(k)).map(k=>({k,on:false}))];renderPages()}
+const pageKeys=()=>Object.keys(PAGES).filter(k=>S.screen!=='tdisplay'||(k!='u'&&k!='v'));
+function pagesFrom(str){const allow=pageKeys(),on=(str||'').split('').filter(c=>allow.includes(c));if(!on.includes('s'))on.push('s');
+ order=[...on.map(k=>({k,on:true})),...allow.filter(k=>!on.includes(k)).map(k=>({k,on:false}))];renderPages()}
 function renderPages(){$('plist').innerHTML=order.map((p,i)=>`<li class="${p.on?'':'dis'}"><input type="checkbox" style="width:auto" ${p.on?'checked':''} ${p.k=='s'?'disabled':''}
  onchange="order[${i}].on=this.checked;renderPages()"><b>${PAGES[p.k]}</b><button class="btn alt sm" onclick="mv(${i},-1)">▲</button><button class="btn alt sm" onclick="mv(${i},1)">▼</button>
  <button class="btn alt sm" onclick="showKind('${p.k}')" title="show on the miner">👁</button></li>`).join('');
- const en=order.filter(p=>p.on);$('defpage').innerHTML=en.map((p,i)=>`<option value="${i}">${PAGES[p.k]}</option>`).join('');$('defpage').value=cfg.defpage||0}
+ const en=order.filter(p=>p.on);$('defpage').innerHTML=en.map((p,i)=>`<option value="${i}">${PAGES[p.k]}</option>`).join('');$('defpage').value=Math.min(cfg.defpage||0,Math.max(0,en.length-1))}
 function mv(i,d){const j=i+d;if(j<0||j>=order.length)return;[order[i],order[j]]=[order[j],order[i]];renderPages()}
-async function savePages(){await act('/api/settings',JSON.stringify({pages:order.filter(p=>p.on).map(p=>p.k).join('')}));setTimeout(shot,800)}
+async function savePages(){const dp=Number($('defpage').value)||0;cfg.defpage=dp;await act('/api/settings',JSON.stringify({pages:order.filter(p=>p.on).map(p=>p.k).join(''),defpage:dp}));setTimeout(shot,800)}
 let shooting=false;
 function shot(){if(shooting||S.screen=='oled')return;  // an OLED can't be captured
  shooting=true;const i=$('scr'),n=new Image();
@@ -1124,9 +1125,9 @@ function renderLog(){const f=$('logf').value.toLowerCase(),c=$('console'),stick=
  if(stick)c.scrollTop=c.scrollHeight}
 $('logf').oninput=renderLog;
 async function pollLogs(){clearTimeout(logTimer);if(cur!='system')return;
- if(!logPaused){try{const r=await (await fetch('/api/logs?since='+logSince)).json();if(r.ms)logBoot=Date.now()-r.ms;if(r.text){const parts=r.text.split('\n');
+ if(!logPaused&&(!sseOk||!logSince)){try{const r=await (await fetch('/api/logs?since='+logSince)).json();if(r.ms)logBoot=Date.now()-r.ms;if(r.text){const parts=r.text.split('\n');
   if(logLines.length&&logSince)logLines[logLines.length-1]+=parts.shift();logLines.push(...parts);if(logLines.length>2000)logLines=logLines.slice(-1500);renderLog()}logSince=r.next}catch(e){}}
- logTimer=setTimeout(pollLogs,1000)}
+ logTimer=setTimeout(pollLogs,sseOk?2000:1000)}
 
 /* ---------------- chart: hashrate / temp / power, last hour or 24 h; best shares */
 let cMetric='hashrate',cRange='hour',HOUR=null,DAY=null,HP=null;  // HP: hover points [x, y, value, seconds ago]
@@ -1245,9 +1246,10 @@ function upload(f){if(!f)return;if(!confirm(`Install ${f.name} (${(f.size/1024|0
 let sseOk=false;
 function startSse(){if(!window.EventSource)return;const es=new EventSource('/api/events');
  es.onopen=()=>{sseOk=true};es.onerror=()=>{sseOk=false};
- es.addEventListener('status',e=>{try{const d=JSON.parse(e.data);const x=hr(d.hashrate);$('hrv').textContent=x[0];$('hru').textContent=x[1];
-  $('ct').textContent=d.chipTemp.toFixed(1)+'°C';$('vt').textContent=d.vrTemp.toFixed(1)+'°C';
-  $('pw').textContent=d.pin.toFixed(2)+' W';$('fn').textContent=d.fanPct+'%';$('kup').textContent=dur(d.uptime)}catch(ex){}});
+ es.addEventListener('status',e=>{try{const d=JSON.parse(e.data),x=hr(d.hashrate),L=cfg.limits||{};
+  $('hrv').textContent=x[0];$('hru').textContent=x[1];$('kup').textContent=dur(d.uptime);
+  const pwr=d.pin??d.power;if(pwr!=null){const m={...S,chipTemp:d.chipTemp,vrTemp:d.vrTemp,power:pwr,fanPct:d.fanPct};
+   if(cfg.tiles==1)meters(m,L);else barTiles(m,L)}}catch(ex){}});
  es.addEventListener('log',e=>{if(cur!='system'||logPaused)return;try{const r=JSON.parse(e.data);if(r.text){const parts=r.text.split('\n');
   if(logLines.length&&logSince)logLines[logLines.length-1]+=parts.shift();logLines.push(...parts);if(logLines.length>2000)logLines=logLines.slice(-1500);renderLog();logSince=r.next}}catch(ex){}})}
 loadCfg().then(()=>{tick();startSse();const h=location.hash.slice(1);if(titles[h])tab(h)});loadPools();loadLayout();chart();loadDay();

@@ -84,9 +84,20 @@ static void screen_wake()
     backlight(level());
 }
 
+static uint8_t dim_level()
+{
+    uint8_t d = settings::get().screen_dim_pct;
+    if (g_state.quiet && d > settings::get().quiet_screen_pct) d = settings::get().quiet_screen_pct;
+    return d;
+}
+
 static void screen_idle_check()
 {
     int64_t now = esp_timer_get_time() / 1000;
+    if (g_state.quiet != s_quiet_dim) {  // quiet hours began or ended
+        s_quiet_dim = g_state.quiet;
+        if (!s_asleep) backlight(level());
+    }
     bool alarm = g_state.status == SysStatus::Fault || g_state.status == SysStatus::Overheat ||
                  g_state.blocks_found != s_blocks_seen;
     if (alarm) {
@@ -95,14 +106,10 @@ static void screen_idle_check()
         if (s_asleep) screen_wake();
         return;
     }
-    if (g_state.quiet != s_quiet_dim) {  // quiet hours began or ended
-        s_quiet_dim = g_state.quiet;
-        if (!s_asleep) backlight(level());
-    }
     uint8_t min = settings::get().screen_off_min;
     if (!s_asleep && min && now - s_last_input_ms > (int64_t) min * 60000) {
         s_asleep = true;
-        uint8_t dim = settings::get().screen_dim_pct;
+        uint8_t dim = dim_level();
         backlight(dim);
         ESP_LOGI(TAG, "screen %s (%u%%) after %u min idle", dim ? "dimmed" : "off", dim, min);
     }
@@ -116,7 +123,7 @@ static void identify_tick()
         was = true;
     } else if (was) {
         was = false;
-        backlight(s_asleep ? settings::get().screen_dim_pct : level());
+        backlight(s_asleep ? dim_level() : level());
     }
 }
 static volatile int s_pending_rot = -1;
@@ -447,10 +454,15 @@ static void display_task(void *)
             lv_obj_invalidate(lv_scr_act());
         }
         static theme::Id s_last_theme = theme::current();
-        theme::Id cur_theme = theme::current();
-        if (cur_theme != s_last_theme) {
-            s_last_theme = cur_theme;
-            s_rebuild_req = true;
+        static int64_t s_last_theme_ms = 0;
+        int64_t tnow = esp_timer_get_time() / 1000;
+        if (tnow - s_last_theme_ms >= 1000) {
+            s_last_theme_ms = tnow;
+            theme::Id cur_theme = theme::current();
+            if (cur_theme != s_last_theme) {
+                s_last_theme = cur_theme;
+                s_rebuild_req = true;
+            }
         }
         if (s_rebuild_req) {
             // theme change: every colour was mapped when the widgets were built,

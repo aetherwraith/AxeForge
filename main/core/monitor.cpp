@@ -267,7 +267,7 @@ static void monitor_task(void *)
                     if (duty[i] > cfg.sched_fan_max) duty[i] = cfg.sched_fan_max;
             }
             // quiet hours cap the fans; the boosts below still win near a ceiling
-            if (g_state.quiet)
+            if (g_state.quiet && sensors_ok)
                 for (int i = 0; i < 2; i++)
                     if (duty[i] > quiet::fan_cap_pct()) duty[i] = quiet::fan_cap_pct();
             if (g_state.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP - FAN_BOOST_MARGIN_C) duty[0] = duty[1] = 100;
@@ -410,9 +410,13 @@ static void monitor_task(void *)
                 g_state.status != SysStatus::Fault) {
                 if (purifier::want_off()) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
                 else if (price::want_pause()) ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
-                else ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
-                if (!solar::want_pause() || price::want_pause() || purifier::want_off())  // solar logs its own
-                    incidents::add(incidents::Pause, "%s", purifier::want_off() ? "Chips off: purifier switched off" : "Chips off: electricity price above the limit");
+                else if (solar::want_pause()) ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
+                else ESP_LOGW(TAG, "night schedule: chips off until it ends");
+                if (purifier::want_off() || price::want_pause() || (!solar::want_pause() && sched_pause))
+                    incidents::add(incidents::Pause, "%s",
+                                   purifier::want_off() ? "Chips off: purifier switched off"
+                                   : price::want_pause() ? "Chips off: electricity price above the limit"
+                                                         : "Chips off: night schedule");
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();

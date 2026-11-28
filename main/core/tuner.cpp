@@ -333,8 +333,8 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
                 return true;
             }
             bumps = 0;
-            bool near_thermal = r.tmax > CONFIG_AF_MAX_CHIP_TEMP - THERMAL_MARGIN_C ||
-                                r.vrmax > board::limits().vr_ceil_c - THERMAL_MARGIN_C;
+            bool near_thermal = r.tmax > chip_ceiling() - THERMAL_MARGIN_C ||
+                                r.vrmax > vr_ceiling() - THERMAL_MARGIN_C;
             bool near_power = r.pmax > power_ceiling() * 0.95f;
             bool at_hold = held(f + FREQ_STEP) != f + FREQ_STEP;
             if (near_thermal || near_power || at_hold || f + FREQ_STEP > gates::max_freq()) {
@@ -694,7 +694,13 @@ static void tuner_task(void *)
                      verdict_text(r.verdict), best_f);
             ESP_LOGW(TAG, "%s", g_state.tuner.note);
             apply(best_f, best_mv);
-            lock_point(best_f, best_mv, r.ghs);
+            if (!(settings::night_active() && settings::get().sched_power_w > 0))
+                lock_point(best_f, best_mv, r.ghs);
+            else {
+                g_state.tuner.best_freq = best_f;
+                g_state.tuner.best_mv = best_mv;
+                g_state.tuner.best_ghs = r.ghs;
+            }
             g_state.tuner.phase = TunerPhase::Locked;
         }
     }

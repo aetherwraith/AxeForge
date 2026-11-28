@@ -278,10 +278,12 @@ static void job_task(void *)
             asic::set_version_mask(roll_mask);
             last_roll_mask = roll_mask;
         }
-        uint8_t slot = asic::send_job(s_job_counter++, cj);
+        uint32_t ctr = s_job_counter++;
+        uint8_t slot = asic::job_slot(ctr);
         xSemaphoreTake(s_work_lock, portMAX_DELAY);
         s_work[slot] = w;
         xSemaphoreGive(s_work_lock);
+        asic::send_job(ctr, cj);
 
         g_state.pools[p].jobs++;
         sent_per_pool[p]++;

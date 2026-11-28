@@ -12,14 +12,46 @@ static const char *TAG = "http";
 
 namespace http {
 
-char *get(const char *url, size_t max_len, int timeout_ms, bool quiet)
+static esp_http_client_handle_t init_client(const char *url, int timeout_ms, bool keep_alive)
 {
     esp_http_client_config_t cfg = {};
     cfg.url = url;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.timeout_ms = timeout_ms;
     cfg.buffer_size = 2048;
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    cfg.keep_alive_enable = keep_alive;
+    return esp_http_client_init(&cfg);
+}
+
+static char *read_resp(esp_http_client_handle_t c, const char *url, size_t max_len, bool quiet)
+{
+    esp_http_client_fetch_headers(c);
+    int status = esp_http_client_get_status_code(c);
+    char *buf = NULL;
+    if (status == 200) {
+        int64_t cl = esp_http_client_get_content_length(c);
+        size_t alloc_len = (cl > 0 && (size_t) cl + 1 < max_len) ? (size_t) cl + 1 : max_len;
+        buf = (char *) heap_caps_malloc(alloc_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!buf) buf = (char *) malloc(alloc_len);
+        size_t total = 0;
+        int n = 0;
+        while (buf && total < alloc_len - 1 && (n = esp_http_client_read(c, buf + total, alloc_len - 1 - total)) > 0)
+            total += n;
+        if (buf && n < 0) {
+            free(buf);
+            buf = NULL;
+        } else if (buf) {
+            buf[total] = 0;
+        }
+    } else if (!quiet) {
+        ESP_LOGW(TAG, "HTTP %d for %.*s", status, (int) strcspn(url, "?"), url);
+    }
+    return buf;
+}
+
+char *get(const char *url, size_t max_len, int timeout_ms, bool quiet)
+{
+    esp_http_client_handle_t c = init_client(url, timeout_ms, false);
     if (!c) {  // the URL did not parse or has no host
         if (!quiet) ESP_LOGW(TAG, "invalid URL: %s", url);
         return NULL;
@@ -27,22 +59,7 @@ char *get(const char *url, size_t max_len, int timeout_ms, bool quiet)
     esp_http_client_set_header(c, "Accept-Encoding", "identity");
     char *buf = NULL;
     if (esp_http_client_open(c, 0) == ESP_OK) {
-        esp_http_client_fetch_headers(c);
-        int status = esp_http_client_get_status_code(c);
-        if (status == 200) {
-            int64_t cl = esp_http_client_get_content_length(c);
-            size_t alloc_len = (cl > 0 && (size_t) cl + 1 < max_len) ? (size_t) cl + 1 : max_len;
-            buf = (char *) heap_caps_malloc(alloc_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if (!buf) buf = (char *) malloc(alloc_len);
-            size_t total = 0;
-            int n;
-            while (buf && total < alloc_len - 1 && (n = esp_http_client_read(c, buf + total, alloc_len - 1 - total)) > 0)
-                total += n;
-            if (buf) buf[total] = 0;
-        } else {
-            // never the query: it may carry a token
-            if (!quiet) ESP_LOGW(TAG, "HTTP %d for %.*s", status, (int) strcspn(url, "?"), url);
-        }
+        buf = read_resp(c, url, max_len, quiet);
     } else {
         if (!quiet) ESP_LOGW(TAG, "request failed: %.*s", (int) strcspn(url, "?"), url);
     }
@@ -90,27 +107,6 @@ int post(const char *url, const char *body, size_t len, const char *ctype, int t
     return status;
 }
 
-static char *read_resp(esp_http_client_handle_t c, const char *url, size_t max_len, bool quiet)
-{
-    esp_http_client_fetch_headers(c);
-    int status = esp_http_client_get_status_code(c);
-    char *buf = NULL;
-    if (status == 200) {
-        int64_t cl = esp_http_client_get_content_length(c);
-        size_t alloc_len = (cl > 0 && (size_t) cl + 1 < max_len) ? (size_t) cl + 1 : max_len;
-        buf = (char *) heap_caps_malloc(alloc_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!buf) buf = (char *) malloc(alloc_len);
-        size_t total = 0;
-        int n;
-        while (buf && total < alloc_len - 1 && (n = esp_http_client_read(c, buf + total, alloc_len - 1 - total)) > 0)
-            total += n;
-        if (buf) buf[total] = 0;
-    } else if (!quiet) {
-        ESP_LOGW(TAG, "HTTP %d for %.*s", status, (int) strcspn(url, "?"), url);
-    }
-    return buf;
-}
-
 Session::~Session()
 {
     if (m_h) {
@@ -123,13 +119,7 @@ char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet)
 {
     esp_http_client_handle_t c = (esp_http_client_handle_t) m_h;
     if (!c) {
-        esp_http_client_config_t cfg = {};
-        cfg.url = url;
-        cfg.crt_bundle_attach = esp_crt_bundle_attach;
-        cfg.timeout_ms = timeout_ms;
-        cfg.buffer_size = 2048;
-        cfg.keep_alive_enable = true;
-        c = esp_http_client_init(&cfg);
+        c = init_client(url, timeout_ms, true);
         if (!c) {
             if (!quiet) ESP_LOGW(TAG, "invalid URL: %s", url);
             return NULL;

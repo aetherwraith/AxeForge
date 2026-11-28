@@ -339,13 +339,26 @@ void eth_changed()
 cJSON *scan()
 {
     cJSON *a = cJSON_CreateArray();
+    const bool was_off = s_radio_off;
     radio_on();  // Ethernet-only miners switch it off; the Wi-Fi form needs it
     wifi_scan_config_t sc = {};
     sc.show_hidden = false;
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return a;
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) {
+        if (was_off && settings::get().eth_only) {
+            s_radio_off = true;
+            esp_wifi_stop();
+        }
+        return a;
+    }
     uint16_t n = 24;
     wifi_ap_record_t *recs = (wifi_ap_record_t *) calloc(n, sizeof(wifi_ap_record_t));
-    if (!recs) return a;
+    if (!recs) {
+        if (was_off && settings::get().eth_only) {
+            s_radio_off = true;
+            esp_wifi_stop();
+        }
+        return a;
+    }
     esp_wifi_scan_get_ap_records(&n, recs);  // sorted by signal
     for (int i = 0; i < n; i++) {
         if (!recs[i].ssid[0]) continue;
@@ -359,6 +372,10 @@ cJSON *scan()
         cJSON_AddItemToArray(a, o);
     }
     free(recs);
+    if (was_off && settings::get().eth_only) {
+        s_radio_off = true;
+        esp_wifi_stop();
+    }
     return a;
 }
 bool in_setup_mode() { return s_setup; }

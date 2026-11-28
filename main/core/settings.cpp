@@ -13,6 +13,7 @@
 #include "core/board_config.h"
 #include "core/json_util.h"  // depth-limited parse for untrusted JSON
 #include "core/state.h"
+#include "net/weather.h"
 
 static const char *TAG = "settings";
 static Settings s_settings;
@@ -63,26 +64,17 @@ static void get_u8(nvs_handle_t h, const char *key, uint8_t &dst)
     if (nvs_get_u8(h, key, &v) == ESP_OK) dst = v;
 }
 
-static void copy_json_str(cJSON *o, const char *key, char *dst, size_t len)
-{
-    cJSON *v = cJSON_GetObjectItem(o, key);
-    if (!cJSON_IsString(v)) return;
-    strncpy(dst, v->valuestring, len - 1);
-    dst[len - 1] = 0;
-}
-
 namespace settings {
 
 Settings &get() { return s_settings; }
 
 bool night_active()
 {
-    if (!s_settings.sched_on || !g_state.time_synced) return false;
+    if (!s_settings.sched_on) return false;
     uint8_t s = s_settings.sched_start_h, e = s_settings.sched_end_h;
     if (s == e) return false;
-    time_t now = time(NULL);
     struct tm t;
-    localtime_r(&now, &t);
+    if (!weather::local_time(&t)) return false;
     int h = t.tm_hour;
     return s < e ? (h >= s && h < e) : (h >= s || h < e);
 }
@@ -144,20 +136,20 @@ void pools_from_json(const char *json)
         PoolCfg &p = s_settings.pools[i];
         cJSON *v;
         if ((v = cJSON_GetObjectItem(o, "enabled"))) p.enabled = cJSON_IsTrue(v);
-        copy_json_str(o, "url", p.url, sizeof(p.url));
+        json_str(o, "url", p.url, sizeof(p.url));
         if (cJSON_IsNumber(v = cJSON_GetObjectItem(o, "port"))) p.port = (uint16_t) v->valueint;
         char user[sizeof(p.user)];
         strcpy(user, p.user);
-        copy_json_str(o, "user", user, sizeof(user));
+        json_str(o, "user", user, sizeof(user));
         portENTER_CRITICAL(&s_user_mux);
         memcpy(p.user, user, sizeof(user));
         portEXIT_CRITICAL(&s_user_mux);
-        copy_json_str(o, "pass", p.pass, sizeof(p.pass));
+        json_str(o, "pass", p.pass, sizeof(p.pass));
         if (cJSON_IsNumber(v = cJSON_GetObjectItem(o, "proto")) && v->valueint >= 0 && v->valueint <= 2)
             p.proto = (PoolProto) v->valueint;
         if (cJSON_IsNumber(v = cJSON_GetObjectItem(o, "weight")))
             p.weight = (uint8_t) (v->valueint < 0 ? 0 : v->valueint > 100 ? 100 : v->valueint);
-        copy_json_str(o, "sv2key", p.sv2_key, sizeof(p.sv2_key));
+        json_str(o, "sv2key", p.sv2_key, sizeof(p.sv2_key));
         if (cJSON_IsNumber(v = cJSON_GetObjectItem(o, "sdiff")))
             p.suggest_diff = v->valuedouble < 0 ? 0 : (uint32_t) v->valuedouble;
     }

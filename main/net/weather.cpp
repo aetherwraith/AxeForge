@@ -17,7 +17,6 @@
 #include "core/state.h"
 #include "net/http_util.h"
 #include "net/wifi.h"
-#include "core/json_util.h"  // depth-limited parse for untrusted JSON
 
 static const char *TAG = "weather";
 

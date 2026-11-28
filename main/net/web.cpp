@@ -1735,14 +1735,17 @@ static esp_err_t api_guard(httpd_req_t *req)
         httpd_resp_set_status(req, "403 Forbidden");
         return httpd_resp_sendstr(req, "Not available on the setup network: connect the miner to your Wi-Fi first.");
     }
+    size_t ulen = strcspn(req->uri, "?");
+    auto uri_eq = [&](const char *p) { return strlen(p) == ulen && strncmp(req->uri, p, ulen) == 0; };
     bool ro_bearer = req->method == HTTP_GET && bearer_ok(req) &&
-                     (strcmp(req->uri, "/api/metrics") == 0 || strcmp(req->uri, "/api/status") == 0 ||
-                      strcmp(req->uri, "/api/swarm") == 0 || strcmp(req->uri, "/api/stats") == 0 ||
-                      strcmp(req->uri, "/api/history") == 0 || strncmp(req->uri, "/api/logs", 9) == 0);
-    if (otp::enabled() && !ro_bearer && strcmp(req->uri, "/api/otp") != 0 &&
+                     (uri_eq("/api/metrics") || uri_eq("/api/status") ||
+                      uri_eq("/api/swarm") || uri_eq("/api/stats") ||
+                      uri_eq("/api/history") || strncmp(req->uri, "/api/logs", 9) == 0);
+    if (otp::enabled() && !ro_bearer && !uri_eq("/api/otp") &&
         (req->method != HTTP_GET ||
-         strcmp(req->uri, "/api/pools") == 0 ||
-         strcmp(req->uri, "/api/settings") == 0 ||
+         uri_eq("/api/pools") ||
+         uri_eq("/api/settings") ||
+         uri_eq("/api/events") ||
          strncmp(req->uri, "/api/logs", 9) == 0)) {
         char tok[40];
         session_of(req, tok, sizeof(tok));
@@ -1793,6 +1796,7 @@ struct SseClient {
 static SseClient s_sse[2];
 static SemaphoreHandle_t s_sse_lock;
 static bool s_sse_started = false;
+static TaskHandle_t s_sse_task = nullptr;
 
 static void sse_task(void *)
 {
@@ -1801,16 +1805,25 @@ static void sse_task(void *)
     if (!raw_log || !frame) {
         free(raw_log);
         free(frame);
+        xSemaphoreTake(s_sse_lock, portMAX_DELAY);
+        for (int i = 0; i < 2; i++) {
+            if (s_sse[i].req) {
+                httpd_req_async_handler_complete(s_sse[i].req);
+                s_sse[i].req = nullptr;
+            }
+        }
+        xSemaphoreGive(s_sse_lock);
+        s_sse_task = nullptr;
         s_sse_started = false;
         vTaskDelete(NULL);
         return;
     }
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(1500));
         xSemaphoreTake(s_sse_lock, portMAX_DELAY);
         bool any = s_sse[0].req || s_sse[1].req;
         if (!any) {
             xSemaphoreGive(s_sse_lock);
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
         const MinerState &s = g_state;
@@ -1831,14 +1844,7 @@ static void sse_task(void *)
             uint32_t next = logbuf::read(s_sse[i].log_since, raw_log, 1500);
             if (next != s_sse[i].log_since && raw_log[0]) {
                 int flen = snprintf(frame, 3072, "event: log\ndata: {\"next\":%lu,\"text\":\"", (unsigned long) next);
-                for (const char *p = raw_log; *p && flen + 8 < 3060; p++) {
-                    uint8_t c = (uint8_t) *p;
-                    if (c == '"' || c == '\\') { frame[flen++] = '\\'; frame[flen++] = c; }
-                    else if (c == '\n') { frame[flen++] = '\\'; frame[flen++] = 'n'; }
-                    else if (c == '\r') { frame[flen++] = '\\'; frame[flen++] = 'r'; }
-                    else if (c == '\t') { frame[flen++] = '\\'; frame[flen++] = 't'; }
-                    else if (c >= 0x20) frame[flen++] = (char) c;
-                }
+                flen += (int) json_escape(raw_log, frame + flen, 3072 - flen - 8);
                 flen += snprintf(frame + flen, 3072 - flen, "\"}\n\n");
                 if (httpd_resp_send_chunk(r, frame, flen) != ESP_OK) {
                     httpd_req_async_handler_complete(r);
@@ -1849,6 +1855,7 @@ static void sse_task(void *)
             }
         }
         xSemaphoreGive(s_sse_lock);
+        vTaskDelay(pdMS_TO_TICKS(1500));
     }
 }
 
@@ -1857,7 +1864,8 @@ static esp_err_t events_get(httpd_req_t *req)
     if (!s_sse_lock) s_sse_lock = xSemaphoreCreateMutex();
     if (!s_sse_started) {
         s_sse_started = true;
-        xTaskCreateWithCaps(sse_task, "sse", 4096, NULL, 2, NULL, MALLOC_CAP_SPIRAM);
+        if (xTaskCreateWithCaps(sse_task, "sse", 4096, NULL, 2, &s_sse_task, MALLOC_CAP_SPIRAM) != pdPASS)
+            s_sse_started = false;
     }
     httpd_req_t *async = nullptr;
     if (httpd_req_async_handler_begin(req, &async) != ESP_OK)
@@ -1883,6 +1891,7 @@ static esp_err_t events_get(httpd_req_t *req)
     }
     s_sse[slot].req = async;
     xSemaphoreGive(s_sse_lock);
+    if (s_sse_task) xTaskNotifyGive(s_sse_task);
     return ESP_OK;
 }
 
