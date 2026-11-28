@@ -251,7 +251,7 @@ static void monitor_task(void *)
             // Bitair: the fan the purifier panel asked for is the least it gets
             float panel = purifier::fan_floor_pct();
             for (int i = 0; i < 2; i++) {
-                if (kick[i] > 0) duty[i] = 100;
+                if (kick[i] > 0 || g_state.uptime_s < g_state.fan_test_until) duty[i] = 100;
                 if (duty[i] < panel) duty[i] = panel;
                 fan::set_pct(i, duty[i]);
                 g_state.fan_duty[i] = (uint8_t) duty[i];

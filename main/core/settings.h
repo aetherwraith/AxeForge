@@ -91,6 +91,7 @@ struct Settings {
     uint8_t notify_events = 0x3f;  // NOTIFY_* bits
 
     bool bap_on = true;            // Bitaxe accessory port
+    bool eth_only = false;         // Wi-Fi off while the Ethernet cable is in
     bool ble_setup = true;         // Bluetooth Wi-Fi setup while in setup mode
 
     // after a web update, go back to the previous firmware if the new one

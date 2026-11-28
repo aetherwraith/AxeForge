@@ -78,6 +78,7 @@ components:
         notify: {type: integer, description: 'bits: 1 block, 2 best share, 4 faults, 8 no pool, 16 started, 32 clean the heatsink, 64 daily report'}
         bap: {type: boolean, description: the accessory port; reboots}
         blesetup: {type: boolean, description: Bluetooth Wi-Fi setup while in setup mode}
+        ethonly: {type: boolean, description: 'Wi-Fi off while the Ethernet cable is in (on again without it)'}
         priceon: {type: boolean, description: pause mining above a price}
         pricesrc: {type: integer, description: '0 Energy-Charts day-ahead price, 1 your own URL'}
         pricezone: {type: string, description: Energy-Charts bidding zone, e.g. DE-LU}

@@ -274,6 +274,7 @@ void load()
     get_u8(h, "notify", s.notify_events);
     get_bool(h, "bap", s.bap_on);
     get_bool(h, "blesetup", s.ble_setup);
+    get_bool(h, "ethonly", s.eth_only);
     get_bool(h, "otaguard", s.ota_guard);
     get_bool(h, "autoupd", s.auto_update);
     get_bool(h, "priceon", s.price_on);
@@ -399,6 +400,7 @@ void save()
     nvs_set_u8(h, "notify", s.notify_events);
     nvs_set_u8(h, "bap", s.bap_on);
     nvs_set_u8(h, "blesetup", s.ble_setup);
+    nvs_set_u8(h, "ethonly", s.eth_only);
     nvs_set_u8(h, "otaguard", s.ota_guard);
     nvs_set_u8(h, "autoupd", s.auto_update);
     nvs_set_u8(h, "priceon", s.price_on);

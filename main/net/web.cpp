@@ -581,6 +581,7 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddBoolToObject(r, "hasBap", HAS_BAP);
     cJSON_AddBoolToObject(r, "blesetup", c.ble_setup);
     cJSON_AddBoolToObject(r, "hasEth", HAS_ETH);
+    cJSON_AddBoolToObject(r, "ethonly", c.eth_only);
     cJSON *lim = cJSON_AddObjectToObject(r, "limits");
     cJSON_AddNumberToObject(lim, "minFreq", AF_MIN_FREQ_MHZ);
     cJSON_AddNumberToObject(lim, "maxFreq", gates::max_freq());
@@ -862,6 +863,8 @@ static esp_err_t settings_post(httpd_req_t *req)
     if (bap_on != c.bap_on) reboot = true;  // the port is opened at boot
     c.bap_on = bap_on;
     c.ble_setup = get_bool(j, "blesetup", c.ble_setup);
+    const bool eth_only_was = c.eth_only;
+    c.eth_only = get_bool(j, "ethonly", c.eth_only);
     c.ota_guard = get_bool(j, "otaguard", c.ota_guard);
     c.auto_update = get_bool(j, "autoupdate", c.auto_update);
 
@@ -938,6 +941,7 @@ static esp_err_t settings_post(httpd_req_t *req)
     price::refresh_now();
     solar::refresh_now();
     if (mqtt_changed) mqtt::reconfigure();
+    if (eth_only_was != c.eth_only) wifi::eth_changed();  // apply now, cable in or not
     if (workers_changed) pools::reconfigure();  // workers are authorized on connect
     if (retune && c.autotune) tuner::restart();
     if (wx_changed) weather::refresh_now();
