@@ -199,6 +199,7 @@ static void monitor_task(void *)
         }
         // flash writes asked for by the tasks that run on PSRAM stacks
         settings::flush();
+        tuner::flush_profile();
         swarm::flush();
         incidents::flush();
         g_state.quiet = quiet::active();

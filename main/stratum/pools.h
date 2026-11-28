@@ -28,6 +28,11 @@ bool take_clean_flag(int pool);
 // Thread-safe; called from the result task.
 // `chip` picks the chip's own worker if per-chip workers are on and the pool took it.
 void submit(int pool, const Work &w, uint32_t nonce, uint32_t version, int chip);
+// First connected & ready pool index, or -1 if none.
+int active_pool();
+// Raw Stratum submit for LAN proxy clients.
+bool submit_raw(int pool, const char *job_id, const char *en2_hex, const char *ntime_hex,
+                const char *nonce_hex, const char *version_hex);
 
 // Restart connections after settings changed.
 void reconfigure();

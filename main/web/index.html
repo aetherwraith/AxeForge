@@ -329,7 +329,7 @@ html[data-scr=oled] .lcd{display:none!important}html:not([data-scr=oled]) .oled{
  <div style="overflow-x:auto"><table class="tbl" id="swt"></table></div>
  <div class="btns" style="margin-top:14px"><input id="swip" placeholder="192.168.1.20" inputmode="decimal" style="max-width:190px">
   <button class="btn alt" onclick="swAdd()">Add miner</button><button class="btn" onclick="swScan()">Scan network</button></div>
- <div class="btns" style="margin-top:8px"><span class="meta" style="margin-right:4px">Every AxeForge miner in the list:</span><button class="btn alt sm" onclick="swAct('quiet_on')">Quiet hours on</button><button class="btn alt sm" onclick="swAct('quiet_off')">Quiet hours off</button><button class="btn alt sm" onclick="swAct('update')">Update</button><button class="btn alt sm" onclick="swRestart()">Restart</button></div>
+ <div class="btns" style="margin-top:8px"><span class="meta" style="margin-right:4px">Every AxeForge miner in the list:</span><button class="btn alt sm" onclick="swAct('quiet_on')">Quiet hours on</button><button class="btn alt sm" onclick="swAct('quiet_off')">Quiet hours off</button><button class="btn alt sm" onclick="swAct('identify')">Identify</button><button class="btn alt sm" onclick="swAct('preset_eco')">Eco</button><button class="btn alt sm" onclick="swAct('preset_bal')">Balanced</button><button class="btn alt sm" onclick="swAct('preset_max')">Max OC</button><button class="btn alt sm" onclick="swAct('update')">Update</button><button class="btn alt sm" onclick="swRestart()">Restart</button></div>
  <p class="note" id="swres" style="display:none"></p>
  <p class="note">Works with AxeForge, AxeOS (Bitaxe) and NerdQAxe stock firmware. This miner polls the others itself, so their pages never have to be opened from here. Scanning checks every address in this miner's /24 network.</p></div>
 <div class="card mb"><h3>Bulk actions (AxeForge peers) <span class="tag" id="swbulk">idle</span></h3>
@@ -346,6 +346,11 @@ html[data-scr=oled] .lcd{display:none!important}html:not([data-scr=oled]) .oled{
  <div class="prog" id="swotaprog" style="display:none;margin-top:10px"><i></i></div>
  <p class="note">Applies to online AxeForge peers only (AxeOS / NerdQAxe stock miners are untouched). Pushing a .bin uploads it once to this miner, which forwards it to each online AxeForge peer.</p>
 </div>
+<form data-f><div class="card mb"><h3>Fleet-wide power &amp; thermal budget</h3>
+<div class="row"><div><label title="Total watt budget across this miner + all online Swarm peers. 0 = off.">Fleet watt cap (W)</label><input name="fleetw" type="number" min="0" max="20000" placeholder="0 = off"></div>
+<div><label title="Throttle clock if any miner in the Swarm reaches this chip temp (°C). 0 = off.">Fleet thermal ceiling (°C)</label><input name="fleetc" type="number" min="0" max="90" placeholder="0 = off"></div></div>
+<div class="btns"><button class="btn">Save fleet budget</button></div>
+<p class="note">When total fleet draw exceeds the watt cap, the least-efficient (highest J/TH) miner throttles first.</p></div></form>
 </section>
 
 <!-- ============================== POOLS -->
@@ -361,6 +366,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
  <p class="note" id="pautonote"></p></div>
 <div id="pooleds"></div>
 <div class="switch" id="cwrow" style="display:none"><div><b>A worker for each chip</b><span>Each chip submits under its own worker, like address.chip1, so the pool lists them separately. They all still mine the same job and pay the same address. Stratum V1 and TLS only. A pool that refuses a chip's worker gets that chip's shares under your normal one.</span></div><input class="tg" type="checkbox" id="chipworkers" onchange="act('/api/settings',JSON.stringify({chipworkers:this.checked}))"></div>
+<div class="switch"><div><b>LAN Stratum mini-proxy (:3334)</b><span>Serve this miner's active upstream pool (V1, TLS, or V2) to up to 4 other LAN miners on port 3334 with per-client extranonce prefixing.</span></div><input class="tg" type="checkbox" id="sproxy" onchange="act('/api/settings',JSON.stringify({sproxy:this.checked}))"></div>
 <div class="btns"><button class="btn" onclick="savePools()">Save &amp; reconnect</button><span class="meta">No reboot needed. Weights are normalized across enabled pools.</span></div>
 <form data-f><div class="card" style="margin-top:16px"><h3>Solo payout check</h3>
 <label style="margin-top:0">When a pool's coinbase doesn't pay the address in its username</label>
@@ -379,8 +385,10 @@ hashrate as one chip per pool — or uses them as failover.</div>
  <button class="btn alt sm" type="button" onclick="tunePreset('quiet')">Quiet</button>
  <button class="btn alt sm" type="button" onclick="tunePreset('balanced')">Balanced</button>
  <button class="btn alt sm" type="button" onclick="tunePreset('max')">Max OC</button>
+ <button class="btn alt sm" type="button" onclick="vfSweep()">Run V/F Sweep</button>
  <span class="meta">One-click presets (uses board limits)</span>
 </div>
+<div id="vfwrap" style="display:none;margin-bottom:10px"><table class="tbl" id="vftbl"></table></div>
 <div class="switch"><div><b>Auto-tune</b><span>Climbs the clock, adds voltage on errors, stops at thermal/power/error walls, then trims voltage back down.</span></div><input class="tg" type="checkbox" name="atune"></div>
 <div class="row" style="margin-top:12px"><div><label title="Most hashrate climbs until a thermal, power or error wall. Under a power limit it stops at your watts. Best efficiency holds the voltage and climbs only while joules per terahash keep falling.">Tuning goal</label><select name="tgoal" id="tgoal" onchange="goalUi()"><option value="0">Most hashrate</option><option value="1">Most hashrate under a power limit</option><option value="2">Best efficiency (J/TH)</option></select></div>
 <div id="pcaprow"><label title="Measured at the 12 V input. The tuner stops climbing before the miner draws more than this. Always below the board&#x27;s compiled-in limit.">Power limit (W, input)</label><input name="pcap" type="number" min="0" max="2000" step="1" placeholder="board limit"></div></div>
@@ -399,19 +407,19 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="row" style="margin-top:12px"><div><label title="What you pay per kWh, for the power bill card. Leave 0 to use the market price from the price source above.">Your electricity price (per kWh)</label><input name="eprice" type="number" min="0" step="0.001" placeholder="0 = market price above"></div>
 <div><label title="The symbol shown next to costs on the dashboard.">Currency</label><input name="currency" maxlength="4" placeholder="€"></div></div>
 <p class="note">For the power bill card on the dashboard. With no price of your own, the Energy-Charts market price above is used while the price mode is on (wholesale, without taxes and fees).</p></div>
-<div class="card"><h3>Night schedule</h3>
-<div class="switch" style="padding-top:0"><div><b>Quiet / low-power schedule</b><span>Applies a power cap and/or fan cap (or pauses mining) during local night hours.</span></div><input class="tg" type="checkbox" name="schedon"></div>
-<div class="row" style="margin-top:10px"><div><label>Start hour (0–23)</label><input name="schedsh" type="number" min="0" max="23"></div>
-<div><label>End hour (0–23)</label><input name="schedend" type="number" min="0" max="23"></div>
-<div><label title="0 pauses mining completely overnight">Night power cap (W)</label><input name="schedw" type="number" min="0" max="2000" placeholder="0 = pause"></div>
-<div><label title="0 leaves fan uncapped">Night max fan (%)</label><input name="schedfan" type="number" min="0" max="100" placeholder="0 = uncapped"></div></div></div>
-<div class="card"><h3>Quiet hours <span class="tag" id="quietst">off</span></h3>
-<div class="switch" style="padding-top:0"><div><b>Run quieter at night</b><span>Between these hours the chips run at a lower clock and the fans are capped, for a miner in a bedroom or living room. The tuner pauses and keeps its point for the morning. Near a temperature limit the fans still go to full speed.</span></div><input class="tg" type="checkbox" name="quieton"></div>
+<div class="card"><h3>Schedule &amp; Quiet Hours <span class="tag" id="quietst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Run quieter at night (clock &amp; fan cap)</b><span>Between these hours the chips run at a lower clock and the fans are capped. The tuner pauses and keeps its point for the morning. Near a temperature limit the fans still go to full speed.</span></div><input class="tg" type="checkbox" name="quieton"></div>
 <div class="row" style="margin-top:12px"><div><label>From</label><select name="quietfrom"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div><div><label>Until</label><select name="quietto"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div></div>
 <div class="row"><div><label title="The clock during quiet hours, as a share of the normal (tuned or manual) clock. The voltage stays, so it stays stable.">Clock (% of normal) <span class="rv" id="qcv"></span></label><input type="range" name="quietclk" min="50" max="100" step="5" oninput="qcv.textContent=this.value"></div>
 <div><label title="The fans never run faster than this in quiet hours, unless a chip or the regulator gets close to its limit.">Fans at most (%) <span class="rv" id="qfv"></span></label><input type="range" name="quietfan" min="20" max="100" step="5" oninput="qfv.textContent=this.value"></div></div>
 <div class="row"><div><label title="The screen on the miner during quiet hours. 0 switches it off; a button press still lights it.">Screen at most (%) <span class="rv" id="qsv"></span></label><input type="range" name="quietscr" min="0" max="100" step="5" oninput="qsv.textContent=this.value"></div><div></div></div>
-<p class="note">Uses the time zone of the city under Clock &amp; weather (UTC without one). Nothing changes until the clock is set.</p></div>
+<hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
+<div class="switch" style="padding-top:0"><div><b>Night power cap / pause schedule</b><span>Optional hard watt cap or full overnight pause during local night hours (uses the same local city time).</span></div><input class="tg" type="checkbox" name="schedon"></div>
+<div class="row" style="margin-top:10px"><div><label>Start hour (0–23)</label><input name="schedsh" type="number" min="0" max="23"></div>
+<div><label>End hour (0–23)</label><input name="schedend" type="number" min="0" max="23"></div>
+<div><label title="0 pauses mining completely overnight">Night power cap (W)</label><input name="schedw" type="number" min="0" max="2000" placeholder="0 = pause"></div>
+<div><label title="0 leaves fan uncapped">Night max fan (%)</label><input name="schedfan" type="number" min="0" max="100" placeholder="0 = uncapped"></div></div>
+<p class="note">Both use the city time zone under Clock &amp; weather (UTC without one). Quiet Hours, Solar, and Heater take the lowest clock %.</p></div>
 <div class="card"><h3>Solar surplus <span class="tag" id="solarst">off</span></h3>
 <div class="switch" style="padding-top:0"><div><b>Mine on spare solar power</b><span>Reads what your house sends to the grid, in watts, from any URL that returns JSON (Home Assistant, a Shelly EM, your inverter). With enough to spare the miner runs normally; with less it runs slower or stops, as set below. If the reading stops coming, it mines as usual.</span></div><input class="tg" type="checkbox" name="solaron"></div>
 <div class="row" style="margin-top:12px"><div><label>URL</label><input name="solarurl" placeholder="http://192.168.1.50/status"></div><div><label title="Where the watts sit in the JSON, as dotted keys and indexes, for example emeters.0.power.">Path to the number</label><input name="solarpath" placeholder="e.g. emeters.0.power"></div></div>
@@ -926,7 +934,7 @@ async function loadCfg(){cfg=await (await fetch('/api/settings')).json();applyTh
  $('baprow').style.display=cfg.hasBap?'':'none';$('otaguard').checked=!!cfg.otaguard;$('autoupd').checked=!!cfg.autoupdate;$('chipworkers').checked=!!cfg.chipworkers;$('quietsh').checked=!!cfg.quietShares;
  if($('apitokst')){$('apitokst').textContent=cfg.apiTokenSet?'set':'off';$('apitok').value='';$('apitok').placeholder=cfg.apiTokenSet?'saved (hidden), enter new to replace':'enter new token'}
  {const pu=document.querySelector('[name=priceurl]');pu.value='';pu.placeholder=cfg.priceurlSet?'saved (hidden) · type to replace':'https://example.com/price.json'}$('chiprow').style.display=cfg.chipClock?'':'none';goalUi();priceUi();
- notifyForm();pagesFrom(cfg.pages);$('pauto').checked=!!cfg.poolauto;{const su=document.querySelector('[name=solarurl]');su.value='';su.placeholder=cfg.solarurlSet?'saved (hidden) · type to replace':'http://192.168.1.50/status'}{const mp=document.querySelector('[name=mqttpass]');mp.value='';mp.placeholder=cfg.mqttpassSet?'saved (hidden)':''}}
+ notifyForm();pagesFrom(cfg.pages);$('pauto').checked=!!cfg.poolauto;$('sproxy').checked=!!cfg.sproxy;{const su=document.querySelector('[name=solarurl]');su.value='';su.placeholder=cfg.solarurlSet?'saved (hidden) · type to replace':'http://192.168.1.50/status'}{const mp=document.querySelector('[name=mqttpass]');mp.value='';mp.placeholder=cfg.mqttpassSet?'saved (hidden)':''}}
 document.querySelectorAll('form[data-f]').forEach(f=>f.onsubmit=e=>{e.preventDefault();const d={};
  f.querySelectorAll('[name]').forEach(el=>{d[el.name]=el.type=='checkbox'?el.checked:(el.type=='range'||el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value});
  act('/api/settings',JSON.stringify(d)).then(loadCfg)});
@@ -1259,7 +1267,11 @@ function startSse(){if(!window.EventSource)return;const es=new EventSource('/api
    if(cfg.tiles==1)meters(m,L);else barTiles(m,L)}}catch(ex){}});
  es.addEventListener('log',e=>{if(cur!='system'||logPaused)return;try{const r=JSON.parse(e.data);if(r.text){const parts=r.text.split('\n');
   if(logLines.length&&logSince)logLines[logLines.length-1]+=parts.shift();logLines.push(...parts);if(logLines.length>2000)logLines=logLines.slice(-1500);renderLog();logSince=r.next}}catch(ex){}})}
-loadCfg().then(()=>{tick();startSse();const h=location.hash.slice(1);if(titles[h])tab(h)});loadPools();loadLayout();chart();loadDay();
+async function vfSweep(){await act('/api/tuner/sweep','{}');toast('V/F sweep started');setTimeout(loadVf,4000)}
+async function loadVf(){try{const r=await (await fetch('/api/tuner/profile')).json();const pts=r.points||[];$('vfwrap').style.display=pts.length||r.sweeping?'':'none';
+ $('vftbl').innerHTML=pts.length?'<tr><th>MHz</th><th>mV</th><th>GH/s</th><th>Watts</th><th>J/TH</th><th>Err%</th></tr>'+pts.map(p=>`<tr><td>${p.freq}</td><td>${p.mv}</td><td>${p.ghs}</td><td>${p.watts}</td><td>${p.jth}</td><td>${p.err}</td></tr>`).join(''):'<tr><td>Sweeping V/F curve...</td></tr>';
+ if(r.sweeping)setTimeout(loadVf,5000)}catch(e){}}
+loadCfg().then(()=>{tick();loadVf();startSse();const h=location.hash.slice(1);if(titles[h])tab(h)});loadPools();loadLayout();chart();loadDay();
 setInterval(()=>{if(!document.hidden&&cur=='dash')loadDay();if(!document.hidden&&cur=='pools')loadScores()},60000);
 let tickCnt=0;setInterval(()=>{if(!document.hidden&&(!sseOk||++tickCnt%5==0))tick()},2000);setInterval(()=>{if(!document.hidden)chart()},30000);
 </script></body></html>

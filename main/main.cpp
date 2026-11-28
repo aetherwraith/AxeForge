@@ -46,6 +46,7 @@
 #include "net/web.h"
 #include "net/wifi.h"
 #include "stratum/pools.h"
+#include "stratum/proxy.h"
 #include "ui/display.h"
 #include "ui/layout_store.h"
 
@@ -196,6 +197,7 @@ extern "C" void app_main(void)
     price::start();
     solar::start();
     mqtt::start();
+    proxy::start();
     fwupdate::start();
 
     if (e != board::Error::None) {

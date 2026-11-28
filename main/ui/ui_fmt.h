@@ -71,4 +71,45 @@ inline void hash_markup(const char *h, int per_line, char *out, size_t n, int ma
     out[o] = 0;
 }
 
+inline void set_text_if_changed(lv_obj_t *lbl, const char *txt)
+{
+    if (!lbl || !txt) return;
+    const char *cur = lv_label_get_text(lbl);
+    if (!cur || strcmp(cur, txt) != 0) lv_label_set_text(lbl, txt);
+}
+
+inline void set_text_fmt_if_changed(lv_obj_t *lbl, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+inline void set_text_fmt_if_changed(lv_obj_t *lbl, const char *fmt, ...)
+{
+    if (!lbl) return;
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    set_text_if_changed(lbl, buf);
+}
+
+inline void set_bar_if_changed(lv_obj_t *bar, int32_t val, lv_anim_enable_t anim = LV_ANIM_ON)
+{
+    if (bar && lv_bar_get_value(bar) != val) lv_bar_set_value(bar, val, anim);
+}
+
+inline void refresh_history_chart(lv_obj_t *chart, lv_chart_series_t *ser, const float *hist, int len, uint16_t head)
+{
+    if (!chart || !ser) return;
+    const uintptr_t tag = (uintptr_t) head + 1;
+    if ((uintptr_t) lv_obj_get_user_data(chart) == tag) return;
+    lv_obj_set_user_data(chart, (void *) tag);
+    float vmax = 1;
+    for (int i = 0; i < len; i++)
+        if (hist[i] > vmax) vmax = hist[i];
+    lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, (lv_coord_t) (vmax * 1.1f));
+    for (int i = 0; i < len; i++) {
+        float h = hist[(head + i) % len];
+        ser->y_points[i] = h > 0 ? (lv_coord_t) h : LV_CHART_POINT_NONE;
+    }
+    lv_chart_refresh(chart);
+}
+
 } // namespace ui_fmt

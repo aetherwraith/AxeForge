@@ -159,6 +159,9 @@ struct Settings {
     uint8_t heater_eco_pct = 60;
 
     bool pool_auto = false;        // failover: mine on the pool that sees new blocks first
+    bool stratum_proxy = false;    // LAN Stratum V1 mini-proxy on port 3334
+    uint16_t fleet_budget_w = 0;   // fleet-wide total watt cap across AxeForge peers, 0 = off
+    uint8_t fleet_temp_c = 0;      // fleet-wide thermal ceiling (C), 0 = off
 
     // Home Assistant over MQTT (auto-discovery)
     bool mqtt_on = false;

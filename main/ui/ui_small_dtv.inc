@@ -279,30 +279,30 @@ static void dtv_refresh_dash()
     char v[16];
     const char *u;
     fmt_hash(s.hashrate_ghs, v, sizeof(v), &u);
-    lv_label_set_text(d_hash, v);
-    lv_label_set_text(d_unit, u);
+    ui_fmt::set_text_if_changed(d_hash, v);
+    ui_fmt::set_text_if_changed(d_unit, u);
     lv_obj_align_to(d_unit, d_hash, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -8);
     float pct = s.expected_ghs > 1 ? 100.0f * s.hashrate_ghs / s.expected_ghs : 0;
     char ev[16];
     const char *eu;
     fmt_hash(s.expected_ghs, ev, sizeof(ev), &eu);
-    lv_label_set_text_fmt(d_sub, "%.0f%% of %s %s   err %.2f%%", pct, ev, eu, s.error_pct);
+    ui_fmt::set_text_fmt_if_changed(d_sub, "%.0f%% of %s %s   err %.2f%%", pct, ev, eu, s.error_pct);
     // one crate per 20 % of expected; the top lit one is the brightest
     int lit = (int) ((pct + 10) / 20);
     if (lit > 5) lit = 5;
     if (lit < 0) lit = 0;
     for (int k = 0; k < 5; k++) set_crate(d_stack[k], k < lit, k == lit - 1 ? D_HOT : D_LIT);
-    lv_label_set_text_fmt(d_plate[0], "%.0f\xC2\xB0", s.chip_temp_max);
+    ui_fmt::set_text_fmt_if_changed(d_plate[0], "%.0f\xC2\xB0", s.chip_temp_max);
     lv_obj_set_style_text_color(d_plate[0], lv_color_hex(s.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP ? D_RED
                                                          : s.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP - 6 ? D_LIT
                                                                                                           : D_TXT), 0);
-    if (AF_HAS_VR_SENSOR) lv_label_set_text_fmt(d_plate[1], "%.0f\xC2\xB0", s.vr_temp);
-    else lv_label_set_text(d_plate[1], "--");
-    lv_label_set_text_fmt(d_plate[2], "%.1fW", s.pin);
-    lv_label_set_text_fmt(d_plate[3], "%u%%", s.fan_pct);
+    if (AF_HAS_VR_SENSOR) ui_fmt::set_text_fmt_if_changed(d_plate[1], "%.0f\xC2\xB0", s.vr_temp);
+    else ui_fmt::set_text_if_changed(d_plate[1], "--");
+    ui_fmt::set_text_fmt_if_changed(d_plate[2], "%.1fW", s.pin);
+    ui_fmt::set_text_fmt_if_changed(d_plate[3], "%u%%", s.fan_pct);
     const char *ph = s.tuner.phase == TunerPhase::Locked ? "LOCKED" : s.tuner.phase == TunerPhase::Off ? "MANUAL" : "TUNING";
-    lv_label_set_text_fmt(d_tune, "#ff8000 %s#  %u MHz  %u.%02u V  %s", ph, s.freq_mhz, s.core_mv / 1000,
-                          (s.core_mv % 1000) / 10, s.tuner.note);
+    ui_fmt::set_text_fmt_if_changed(d_tune, "#ff8000 %s#  %u MHz  %u.%02u V  %s", ph, s.freq_mhz, s.core_mv / 1000,
+                                    (s.core_mv % 1000) / 10, s.tuner.note);
 }
 
 static void dtv_refresh_clock()

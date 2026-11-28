@@ -71,6 +71,10 @@ static const Action ACTIONS[] = {
     {"update", "/api/update", "", "updating"},
     {"quiet_on", "/api/settings", "{\"quieton\":true}", "quiet hours on"},
     {"quiet_off", "/api/settings", "{\"quieton\":false}", "quiet hours off"},
+    {"identify", "/api/identify", "{\"on\":true}", "blinking"},
+    {"preset_eco", "/api/settings", "{\"atune\":true,\"tgoal\":2,\"oc\":false}", "eco preset"},
+    {"preset_bal", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"oc\":false}", "balanced preset"},
+    {"preset_max", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"oc\":true,\"confirm\":\"OVERCLOCK\"}", "max preset"},
 };
 static TaskHandle_t s_task;
 
@@ -173,12 +177,26 @@ static void str(cJSON *o, const char *k, char *dst, size_t len)
     if (cJSON_IsString(v) && v->valuestring && v->valuestring[0]) snprintf(dst, len, "%s", v->valuestring);
 }
 
+static http::Session &peer_sess(const char *ip)
+{
+    static struct {
+        char ip[16];
+        http::Session hs;
+    } s_cache[MAX_PEERS];
+    static int s_rr = 0;
+    for (auto &c : s_cache)
+        if (strcmp(c.ip, ip) == 0) return c.hs;
+    int idx = s_rr++ % MAX_PEERS;
+    snprintf(s_cache[idx].ip, sizeof(s_cache[idx].ip), "%s", ip);
+    return s_cache[idx].hs;
+}
+
 // AxeOS (Bitaxe, NerdQAxe stock) API. False if the device doesn't speak it.
 static bool fetch_axeos(const char *ip, Peer &p)
 {
     char url[48];
     snprintf(url, sizeof(url), "http://%s/api/system/info", ip);
-    char *body = http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    char *body = peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (j && cJSON_GetObjectItem(j, "hashRate")) {
@@ -216,7 +234,7 @@ static bool fetch_axeforge(const char *ip, Peer &p)
 {
     char url[48];
     snprintf(url, sizeof(url), "http://%s/api/status", ip);
-    char *body = http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    char *body = peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (j && cJSON_GetObjectItem(j, "hashrate") && cJSON_GetObjectItem(j, "board")) {
@@ -642,6 +660,38 @@ char *to_json()
     char *out = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
     return out;
+}
+
+uint8_t fleet_clock_pct()
+{
+    const Settings &c = settings::get();
+    if ((!c.fleet_budget_w && !c.fleet_temp_c) || !s_lock) return 100;
+    float total_w = g_state.pin > 0 ? g_state.pin : 0;
+    float max_t = g_state.chip_temp_max;
+    const float self_jth = g_state.hashrate_ghs > 1 ? g_state.pin / (g_state.hashrate_ghs / 1000.0f) : 999.0f;
+    int worse_or_eq = 0, peers_online = 0;
+    {
+        Lock l;
+        for (int i = 0; i < s_count; i++) {
+            const Peer &p = s_peers[i];
+            if (!p.online || strcmp(p.ip, g_state.ip) == 0) continue;
+            peers_online++;
+            if (p.power > 0) total_w += p.power;
+            if (p.temp > max_t) max_t = p.temp;
+            float pj = p.ghs > 1 && p.power > 0 ? p.power / (p.ghs / 1000.0f) : 0;
+            if (pj > 0 && self_jth >= pj) worse_or_eq++;
+        }
+    }
+    uint8_t cap = 100;
+    if (c.fleet_temp_c > 0 && max_t >= c.fleet_temp_c)
+        cap = (g_state.chip_temp_max >= max_t - 0.5f) ? 70 : 85;
+    if (c.fleet_budget_w > 0 && total_w > c.fleet_budget_w && (!peers_online || worse_or_eq >= peers_online / 2)) {
+        uint8_t p = (uint8_t) (100.0f * c.fleet_budget_w / total_w);
+        if (p < 50) p = 50;
+        if (p > 95) p = 95;
+        if (p < cap) cap = p;
+    }
+    return cap;
 }
 
 bool add(const char *ip)

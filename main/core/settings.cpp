@@ -346,6 +346,9 @@ void load()
     get_i8(h, "heatwarm", s.heater_warm_c);
     get_u8(h, "heateco", s.heater_eco_pct);
     get_bool(h, "poolauto", s.pool_auto);
+    get_bool(h, "sproxy", s.stratum_proxy);
+    get_u16(h, "fleetw", s.fleet_budget_w);
+    get_u8(h, "fleetc", s.fleet_temp_c);
     get_u16(h, "mpfee", s.mempool_fee_alert);
     get_str(h, "mppool", s.mempool_pool_alert, sizeof(s.mempool_pool_alert));
     get_bool(h, "mqtton", s.mqtt_on);
@@ -495,6 +498,9 @@ void save()
     nvs_set_i8(h, "heatwarm", s.heater_warm_c);
     nvs_set_u8(h, "heateco", s.heater_eco_pct);
     nvs_set_u8(h, "poolauto", s.pool_auto);
+    nvs_set_u8(h, "sproxy", s.stratum_proxy);
+    nvs_set_u16(h, "fleetw", s.fleet_budget_w);
+    nvs_set_u8(h, "fleetc", s.fleet_temp_c);
     nvs_set_u16(h, "mpfee", s.mempool_fee_alert);
     nvs_set_str(h, "mppool", s.mempool_pool_alert);
     nvs_set_u8(h, "mqtton", s.mqtt_on);

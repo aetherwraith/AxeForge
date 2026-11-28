@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "cJSON.h"
 
 // Auto-tuner: climbs frequency (adding voltage when errors appear) until it
 // hits an error, thermal or power wall, then settles on the best stable point
@@ -8,6 +9,10 @@
 namespace tuner {
 void start();
 void restart();  // forget the saved point and search again
+void start_sweep();  // sweep V/F curve and save Pareto profile
+void flush_profile();  // called from monitor task to persist profile to NVS
+cJSON *profile_json(); // {"sweeping":bool,"points":[...]}
+bool best_for_watts(float max_w, uint16_t &freq, uint16_t &mv);
 // After a fault retry at a lower clock: neither the tuner nor manual mode goes
 // above `mhz` again until the settings change or a re-tune.
 void hold(uint16_t mhz);

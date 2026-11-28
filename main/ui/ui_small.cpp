@@ -15,6 +15,7 @@
 #include "core/board.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "core/throttle.h"
 #include "core/tuner.h"
 #include "mining/work.h"
 #include "net/weather.h"
@@ -359,6 +360,9 @@ static void refresh_header()
         if (dust::state() == dust::State::Dirty) {
             t = "CLEAN FAN";
             c = C_ORANGE;
+        } else if (throttle::pct() < 100) {
+            t = throttle::why();
+            c = C_CYAN;
         }
         break;
     case SysStatus::Fault: t = "FAULT"; c = C_RED; break;

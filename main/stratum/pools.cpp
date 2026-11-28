@@ -1011,6 +1011,38 @@ void submit(int i, const Work &w, uint32_t nonce, uint32_t version, int chip)
     send_line(p, line);
 }
 
+int active_pool()
+{
+    for (int i = 0; i < AF_MAX_POOLS; i++)
+        if (ready(i)) return i;
+    return -1;
+}
+
+bool submit_raw(int i, const char *job_id, const char *en2_hex, const char *ntime_hex,
+                const char *nonce_hex, const char *version_hex)
+{
+    if (i < 0 || i >= AF_MAX_POOLS || !g_state.pools[i].connected) return false;
+    Pool &p = s_pools[i];
+    if (p.proto == PoolProto::V2) {
+        uint8_t en2[32];
+        size_t en2_len = work::hex2bin(en2_hex, en2, sizeof(en2));
+        uint8_t frame[128];
+        uint32_t ntime = (uint32_t) strtoul(ntime_hex, NULL, 16);
+        uint32_t nonce = (uint32_t) strtoul(nonce_hex, NULL, 16);
+        uint32_t ver = version_hex ? (uint32_t) strtoul(version_hex, NULL, 16) : 0x20000000;
+        int n = sv2_build_submit_shares_extended(frame, sizeof(frame), p.channel_id, p.seq++,
+                                                 strtoul(job_id, NULL, 10), nonce, ntime, ver, en2, (uint8_t) en2_len);
+        return n > 0 && send_frame(p, frame, n);
+    }
+    char line[384], u_esc[192];
+    json_escape(settings::get().pools[i].user, u_esc, sizeof(u_esc));
+    snprintf(line, sizeof(line),
+             "{\"id\":%lu,\"method\":\"mining.submit\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"]}\n",
+             (unsigned long) p.submit_id++, u_esc, job_id, en2_hex, ntime_hex, nonce_hex,
+             version_hex ? version_hex : "00000000");
+    return send_line(p, line);
+}
+
 bool test_connect(const char *host, uint16_t port, uint8_t proto, int *ms)
 {
     if (!host || !host[0] || !port) return false;

@@ -356,29 +356,29 @@ static void b_refresh_dash()
     char v[16];
     const char *u;
     fmt_hash(s.hashrate_ghs, v, sizeof(v), &u);
-    lv_label_set_text(b_hash, v);
-    lv_label_set_text(b_unit, u);
+    ui_fmt::set_text_if_changed(b_hash, v);
+    ui_fmt::set_text_if_changed(b_unit, u);
     lv_obj_align_to(b_unit, b_hash, LV_ALIGN_OUT_RIGHT_BOTTOM, 8, -10);
     float pct = s.expected_ghs > 1 ? 100.0f * s.hashrate_ghs / s.expected_ghs : 0;
     char ev[16];
     const char *eu;
     fmt_hash(s.expected_ghs, ev, sizeof(ev), &eu);
     float jth = s.hashrate_ghs > 1 ? s.pin / (s.hashrate_ghs / 1000.0f) : 0;
-    lv_label_set_text_fmt(b_sub, "%.0f%% of %s %s    err %.2f%%    %.1f J/TH", pct, ev, eu, s.error_pct, jth);
+    ui_fmt::set_text_fmt_if_changed(b_sub, "%.0f%% of %s %s    err %.2f%%    %.1f J/TH", pct, ev, eu, s.error_pct, jth);
     int lit = (int) ((pct + 10) / 20);
     if (lit > 5) lit = 5;
     if (lit < 0) lit = 0;
     for (int k = 0; k < 5; k++) set_crate(b_stack[k], k < lit, k == lit - 1 ? D_HOT : D_LIT);
-    lv_label_set_text_fmt(b_plate[0], "%.0f\xC2\xB0", s.chip_temp_max);
+    ui_fmt::set_text_fmt_if_changed(b_plate[0], "%.0f\xC2\xB0", s.chip_temp_max);
     lv_obj_set_style_text_color(b_plate[0], lv_color_hex(s.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP ? D_RED
                                                          : s.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP - 6 ? D_LIT
                                                                                                           : D_TXT), 0);
-    if (AF_HAS_VR_SENSOR) lv_label_set_text_fmt(b_plate[1], "%.0f\xC2\xB0", s.vr_temp);
-    else lv_label_set_text(b_plate[1], "--");
-    lv_label_set_text_fmt(b_plate[2], "%.1fW", s.pin);
-    lv_label_set_text_fmt(b_plate[3], "%u%%", s.fan_pct);
-    lv_label_set_text_fmt(b_tune, "#ff8000 %s#   %u MHz   %u.%02u V   %s", phase_name(s.tuner.phase), s.freq_mhz,
-                          s.core_mv / 1000, (s.core_mv % 1000) / 10, s.tuner.note);
+    if (AF_HAS_VR_SENSOR) ui_fmt::set_text_fmt_if_changed(b_plate[1], "%.0f\xC2\xB0", s.vr_temp);
+    else ui_fmt::set_text_if_changed(b_plate[1], "--");
+    ui_fmt::set_text_fmt_if_changed(b_plate[2], "%.1fW", s.pin);
+    ui_fmt::set_text_fmt_if_changed(b_plate[3], "%u%%", s.fan_pct);
+    ui_fmt::set_text_fmt_if_changed(b_tune, "#ff8000 %s#   %u MHz   %u.%02u V   %s", phase_name(s.tuner.phase), s.freq_mhz,
+                                    s.core_mv / 1000, (s.core_mv % 1000) / 10, s.tuner.note);
     static uint16_t s_last_head = 0xffff;
     static lv_obj_t *s_last_chart = nullptr;
     if (s.history_head != s_last_head || b_chart != s_last_chart) {

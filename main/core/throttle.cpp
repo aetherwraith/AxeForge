@@ -4,6 +4,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/solar.h"
+#include "net/swarm.h"
 
 namespace throttle {
 
@@ -36,6 +37,8 @@ uint8_t pct()
     if (s < best) best = s, why = "Solar";
     const uint8_t h = heater_pct();
     if (h < best) best = h, why = "Heater";
+    const uint8_t f = swarm::fleet_clock_pct();
+    if (f < best) best = f, why = "Fleet";
     s_why = why;
     return best;
 }

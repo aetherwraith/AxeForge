@@ -15,6 +15,7 @@
 #include "core/board.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "core/throttle.h"
 #include "core/tuner.h"
 #include "mining/work.h"
 #include "net/weather.h"
@@ -657,6 +658,7 @@ static void refresh_header()
     case SysStatus::Connecting: set_status("CONNECTING", C_ORANGE); break;
     case SysStatus::Mining:
         if (dust::state() == dust::State::Dirty) set_status("CLEAN HEATSINK", C_ORANGE);
+        else if (throttle::pct() < 100) set_status(throttle::why(), C_CYAN);
         else set_status("MINING", C_GREEN);
         break;
     case SysStatus::Fault: set_status("FAULT", C_RED); break;

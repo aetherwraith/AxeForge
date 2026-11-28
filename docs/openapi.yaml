@@ -85,6 +85,9 @@ components:
         mpurl: {type: string, description: mempool server, e.g. https://mempool.space}
         mpfee: {type: integer, description: 'alert when fast fee <= this (sat/vB), 0 = off'}
         mppool: {type: string, description: 'alert when a mined block pool matches this substring'}
+        fleetw: {type: integer, description: 'fleet-wide watt cap across AxeForge peers, 0 = off'}
+        fleetc: {type: integer, description: 'fleet-wide thermal ceiling (C), 0 = off'}
+        sproxy: {type: boolean, description: 'enable LAN Stratum V1 mini-proxy on port 3334'}
         paymode: {type: integer, description: 'payout check: 0 warn, 1 hold back work'}
         payfee: {type: integer, description: 'highest pool fee accepted, 0-100 %'}
         jobms: {type: integer, description: 'new job for the chips every N ms, 0 = default'}
@@ -527,6 +530,8 @@ paths:
                       discordSet: {type: boolean}
                       tgSet: {type: boolean}
                       apiTokenSet: {type: boolean}
+                      sproxyClients: {type: integer}
+                      sproxyShares: {type: integer}
                       hasBap: {type: boolean, description: the board has the accessory port}
                       hasEth: {type: boolean, description: the build drives a W5500 Ethernet adapter}
                       limits:

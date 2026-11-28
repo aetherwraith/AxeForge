@@ -46,6 +46,7 @@
 #include "net/swarm.h"
 #include "net/wifi.h"
 #include "stratum/pools.h"
+#include "stratum/proxy.h"
 #include "ui/layout_store.h"
 #include "ui/ui.h"
 #include "ui/display.h"
@@ -572,6 +573,11 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "heatwarm", c.heater_warm_c);
     cJSON_AddNumberToObject(r, "heateco", c.heater_eco_pct);
     cJSON_AddBoolToObject(r, "poolauto", c.pool_auto);
+    cJSON_AddBoolToObject(r, "sproxy", c.stratum_proxy);
+    cJSON_AddNumberToObject(r, "sproxyClients", proxy::client_count());
+    cJSON_AddNumberToObject(r, "sproxyShares", proxy::shares_forwarded());
+    cJSON_AddNumberToObject(r, "fleetw", c.fleet_budget_w);
+    cJSON_AddNumberToObject(r, "fleetc", c.fleet_temp_c);
     cJSON_AddBoolToObject(r, "mqtton", c.mqtt_on);
     cJSON_AddStringToObject(r, "mqtturi", c.mqtt_uri);
     cJSON_AddStringToObject(r, "mqttuser", c.mqtt_user);
@@ -1001,6 +1007,9 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.heater_warm_c = (int8_t) get_int(j, "heatwarm", c.heater_warm_c, -40, 45);
     c.heater_eco_pct = (uint8_t) get_int(j, "heateco", c.heater_eco_pct, 30, 100);
     c.pool_auto = get_bool(j, "poolauto", c.pool_auto);
+    c.stratum_proxy = get_bool(j, "sproxy", c.stratum_proxy);
+    c.fleet_budget_w = (uint16_t) get_int(j, "fleetw", c.fleet_budget_w, 0, 20000);
+    c.fleet_temp_c = (uint8_t) get_int(j, "fleetc", c.fleet_temp_c, 0, 90);
     // Home Assistant (MQTT)
     bool mqtt_changed = false;
     {
@@ -1047,6 +1056,14 @@ static esp_err_t retune_post(httpd_req_t *req)
     settings::save();
     tuner::restart();
     return httpd_resp_sendstr(req, "Auto-tune restarted. A full search takes 1-2 hours.");
+}
+
+static esp_err_t tuner_profile_get(httpd_req_t *req) { return send_json(req, tuner::profile_json()); }
+
+static esp_err_t tuner_sweep_post(httpd_req_t *req)
+{
+    tuner::start_sweep();
+    return httpd_resp_sendstr(req, "V/F curve sweep started.");
 }
 
 // Prometheus text format, for Grafana and friends.
@@ -1950,6 +1967,8 @@ void start()
         {"/api/settings", HTTP_GET, settings_get, NULL},
         {"/api/settings", HTTP_POST, settings_post, NULL},
         {"/api/retune", HTTP_POST, retune_post, NULL},
+        {"/api/tuner/profile", HTTP_GET, tuner_profile_get, NULL},
+        {"/api/tuner/sweep", HTTP_POST, tuner_sweep_post, NULL},
         {"/api/restart", HTTP_POST, restart_post, NULL},
         {"/api/identify", HTTP_POST, identify_post, NULL},
         {"/api/ota", HTTP_POST, ota_post, NULL},

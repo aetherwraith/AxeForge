@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
@@ -48,6 +49,31 @@ struct Result {
     float ghs, err, worst_chip, tmax, vrmax, pmax, pavg;
     float chip_w;  // average regulator output power: what the chips draw, without the fans
 };
+
+struct VfPoint {
+    uint16_t freq;
+    uint16_t mv;
+    float ghs;
+    float watts;
+    float jth;
+    float err_pct;
+};
+#define MAX_VF_POINTS 16
+static VfPoint s_vf[MAX_VF_POINTS];
+static int s_vf_n = 0;
+static volatile bool s_sweep_req = false;
+static volatile bool s_sweeping = false;
+static volatile bool s_vf_dirty = false;
+
+static void load_profile()
+{
+    nvs_handle_t h;
+    if (nvs_open("axeforge", NVS_READONLY, &h) != ESP_OK) return;
+    size_t sz = sizeof(s_vf);
+    if (nvs_get_blob(h, "vfprof", s_vf, &sz) == ESP_OK && sz % sizeof(VfPoint) == 0)
+        s_vf_n = (int) (sz / sizeof(VfPoint));
+    nvs_close(h);
+}
 
 // The highest readings of this search and what ended its climb, for the headroom
 // readout on the Tuning page (a lock restored at boot has neither). Power counts only
@@ -600,6 +626,53 @@ static void tuner_task(void *)
             continue;
         }
 
+        if (s_sweep_req) {
+            s_sweep_req = false;
+            s_sweeping = true;
+            s_vf_n = 0;
+            g_state.tuner.phase = TunerPhase::StepUp;
+            const uint16_t f_lo = board::clamp_freq(0), f_hi = gates::max_freq();
+            const uint16_t step = FREQ_STEP * 4;
+            uint16_t mv = board::clamp_mv(cfg.core_mv);
+            for (uint16_t f = f_lo; f <= f_hi && s_vf_n < MAX_VF_POINTS && !s_restart; f += step) {
+                if (psu::state().level == psu::Level::Bad) break;
+                note("V/F sweep: %.0f MHz @ %.0f mV", (float) f, (float) mv);
+                apply(f, mv);
+                Result r = measure(WARMUP_S / 2, WINDOW_S, MAX_ERR_PCT, WORST_CHIP_PCT);
+                if (r.verdict == Verdict::Errors && mv + MV_STEP <= gates::max_mv()) {
+                    mv += MV_STEP;
+                    apply(f, mv);
+                    r = measure(WARMUP_S / 2, WINDOW_S, MAX_ERR_PCT, WORST_CHIP_PCT);
+                }
+                if (r.verdict == Verdict::Aborted) break;
+                if (r.ghs > 1.0f && r.pavg > 0.1f && r.err <= 3.0f) {
+                    float jth = r.pavg / (r.ghs / 1000.0f);
+                    // Keep Pareto frontier: strictly better hashrate than previous points
+                    if (s_vf_n == 0 || r.ghs > s_vf[s_vf_n - 1].ghs)
+                        s_vf[s_vf_n++] = {f, mv, r.ghs, r.pavg, jth, r.err};
+                }
+                if (r.verdict == Verdict::Thermal || r.verdict == Verdict::Power) break;
+            }
+            s_vf_dirty = true;
+            s_sweeping = false;
+            if (s_vf_n > 0) {
+                int best_i = s_vf_n - 1;
+                if (cfg.tune_goal == GOAL_EFFICIENCY) {
+                    for (int i = 0; i < s_vf_n; i++)
+                        if (s_vf[i].jth < s_vf[best_i].jth) best_i = i;
+                } else if (cfg.tune_goal == GOAL_POWER_CAP && cfg.power_cap_w > 0) {
+                    best_i = 0;
+                    for (int i = 0; i < s_vf_n; i++)
+                        if (s_vf[i].watts <= cfg.power_cap_w && s_vf[i].ghs > s_vf[best_i].ghs) best_i = i;
+                }
+                apply(s_vf[best_i].freq, s_vf[best_i].mv);
+                lock_point(s_vf[best_i].freq, s_vf[best_i].mv, s_vf[best_i].ghs);
+                note("V/F sweep done: %.0f MHz @ %.0f mV", (float) s_vf[best_i].freq, (float) s_vf[best_i].mv);
+            }
+            g_state.tuner.phase = TunerPhase::Locked;
+            continue;
+        }
+
         if (s_restart) {
             s_restart = false;
             cfg.tuned_freq = cfg.tuned_mv = 0;
@@ -715,6 +788,7 @@ static void tuner_task(void *)
 namespace tuner {
 void start()
 {
+    load_profile();
     if (xTaskCreateWithCaps(tuner_task, "tuner", 4096, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS)
         ESP_LOGE(TAG, "could not start tuner task");
 }
@@ -722,6 +796,49 @@ void restart()
 {
     s_hold = 0;
     s_restart = true;
+}
+void start_sweep()
+{
+    s_sweep_req = true;
+}
+void flush_profile()
+{
+    if (!s_vf_dirty) return;
+    s_vf_dirty = false;
+    nvs_handle_t h;
+    if (nvs_open("axeforge", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "vfprof", s_vf, (size_t) s_vf_n * sizeof(VfPoint));
+    nvs_commit(h);
+    nvs_close(h);
+}
+cJSON *profile_json()
+{
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "sweeping", s_sweeping || s_sweep_req);
+    cJSON *arr = cJSON_AddArrayToObject(r, "points");
+    for (int i = 0; i < s_vf_n; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "freq", s_vf[i].freq);
+        cJSON_AddNumberToObject(o, "mv", s_vf[i].mv);
+        cJSON_AddNumberToObject(o, "ghs", roundf(s_vf[i].ghs * 10.0f) / 10.0f);
+        cJSON_AddNumberToObject(o, "watts", roundf(s_vf[i].watts * 10.0f) / 10.0f);
+        cJSON_AddNumberToObject(o, "jth", roundf(s_vf[i].jth * 10.0f) / 10.0f);
+        cJSON_AddNumberToObject(o, "err", roundf(s_vf[i].err_pct * 100.0f) / 100.0f);
+        cJSON_AddItemToArray(arr, o);
+    }
+    return r;
+}
+bool best_for_watts(float max_w, uint16_t &freq, uint16_t &mv)
+{
+    int best = -1;
+    for (int i = 0; i < s_vf_n; i++) {
+        if (s_vf[i].watts <= max_w && (best < 0 || s_vf[i].ghs > s_vf[best].ghs))
+            best = i;
+    }
+    if (best < 0) return false;
+    freq = s_vf[best].freq;
+    mv = s_vf[best].mv;
+    return true;
 }
 
 void hold(uint16_t mhz)
