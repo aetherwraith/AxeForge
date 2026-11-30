@@ -236,6 +236,12 @@ static void monitor_task(void *)
             // a lost sensor reads as -1 here, which the PI treats as "full fan"
             float floor_a = fmaxf(cfg.fan_min_pct, fan_floor[0]);
             float a;
+            float chip_ceil = (cfg.tuner_chip_c >= 40 && cfg.tuner_chip_c < CONFIG_AF_MAX_CHIP_TEMP)
+                                  ? (float) cfg.tuner_chip_c
+                                  : (float) CONFIG_AF_MAX_CHIP_TEMP;
+            float vr_ceil = (cfg.tuner_vr_c >= 50 && (float) cfg.tuner_vr_c < lim.vr_ceil_c)
+                                ? (float) cfg.tuner_vr_c
+                                : lim.vr_ceil_c;
             if (cfg.fan_curve_on && g_state.temp_ok) {
                 float t = g_state.chip_temp_max;
                 if (t <= cfg.fan_c_t[0]) a = cfg.fan_c_p[0];
@@ -248,7 +254,9 @@ static void monitor_task(void *)
                 if (a < floor_a) a = floor_a;
                 if (a > 100) a = 100;
             } else {
-                a = asic_pi.update(g_state.temp_ok ? g_state.chip_temp_max : -1, cfg.fan_target_c, floor_a);
+                float pi_tgt = cfg.fan_target_c;
+                if (cfg.autotune && pi_tgt > chip_ceil - 2.0f) pi_tgt = chip_ceil - 2.0f;
+                a = asic_pi.update(g_state.temp_ok ? g_state.chip_temp_max : -1, pi_tgt, floor_a);
             }
             float v = vr_pi.update(g_state.vr_temp_ok ? g_state.vr_temp : -1, VR_FAN_TARGET_C,
                                    fmaxf(cfg.fan_min_pct, fan_floor[1]));
@@ -271,8 +279,8 @@ static void monitor_task(void *)
             if (g_state.quiet && sensors_ok)
                 for (int i = 0; i < 2; i++)
                     if (duty[i] > quiet::fan_cap_pct()) duty[i] = quiet::fan_cap_pct();
-            if (g_state.chip_temp_max >= CONFIG_AF_MAX_CHIP_TEMP - FAN_BOOST_MARGIN_C) duty[0] = duty[1] = 100;
-            if (g_state.vr_temp >= lim.vr_ceil_c - FAN_BOOST_MARGIN_C) duty[1] = 100;
+            if (g_state.chip_temp_max >= chip_ceil - FAN_BOOST_MARGIN_C) duty[0] = duty[1] = 100;
+            if (g_state.vr_temp >= vr_ceil - FAN_BOOST_MARGIN_C) duty[1] = 100;
             // Bitair: the fan the purifier panel asked for is the least it gets
             float panel = purifier::fan_floor_pct();
             static uint8_t s_last_duty[2] = {255, 255};

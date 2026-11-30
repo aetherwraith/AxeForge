@@ -317,12 +317,20 @@ static void lock_point(uint16_t freq, uint16_t mv, float ghs)
     ESP_LOGI(TAG, "locked %u MHz @ %u mV (%.0f GH/s)", freq, mv, ghs);
 }
 
+static bool fan_has_headroom()
+{
+    const Settings &c = settings::get();
+    return c.fan_mode[0] == 0 && !g_state.quiet &&
+           !(settings::night_active() && c.sched_fan_max > 0) &&
+           g_state.fan_pct < 90;
+}
+
 // Phase 1: climb. Returns false if aborted.
 static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
 {
     uint16_t f = board::freq_mhz();
     uint16_t mv = board::core_mv();
-    int bumps = 0;
+    int bumps = 0, fan_waits = 0;
     // efficiency goal: hold the voltage (raising it costs more than it gains) and
     // keep the point with the fewest joules per terahash
     const bool eff_goal = settings::get().tune_goal == GOAL_EFFICIENCY;
@@ -366,6 +374,15 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
             bool near_power = r.pmax > power_ceiling() * 0.95f;
             bool psu_bad = psu::state().level == psu::Level::Bad;
             bool at_hold = held(f + FREQ_STEP) != f + FREQ_STEP;
+            if (near_thermal && !near_power && !psu_bad && !at_hold && fan_has_headroom() && fan_waits < 2) {
+                fan_waits++;
+                note("Waiting for fan headroom (%.0f%%)", (float) g_state.fan_pct);
+                for (int w = 0; w < 15; w++) {
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    if (should_abort()) return false;
+                }
+                continue;
+            }
             if (near_thermal || near_power || psu_bad || at_hold || f + FREQ_STEP > gates::max_freq()) {
                 note(psu_bad ? "PSU droop limit reached" : near_power ? "Power ceiling reached" : near_thermal ? "Thermal ceiling reached"
                                 : at_hold                ? "Held after a fault"
@@ -373,6 +390,7 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
                 wall(psu_bad || near_power ? TunerWall::Power : near_thermal ? TunerWall::Thermal : at_hold ? TunerWall::Hold : TunerWall::Gate, f, mv);
                 return true;
             }
+            fan_waits = 0;
             f += FREQ_STEP;
             g_state.tuner.phase = TunerPhase::StepUp;
             apply(f, mv);
@@ -386,6 +404,16 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
             g_state.tuner.phase = TunerPhase::StepUp;
             note("Errors, raising voltage to %.0f mV", mv);
             apply(f, mv);
+            continue;
+        }
+
+        if (r.verdict == Verdict::Thermal && fan_has_headroom() && fan_waits < 2) {
+            fan_waits++;
+            note("Waiting for fan headroom (%.0f%%)", (float) g_state.fan_pct);
+            for (int w = 0; w < 15; w++) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                if (should_abort()) return false;
+            }
             continue;
         }
 
