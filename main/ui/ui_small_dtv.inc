@@ -218,6 +218,13 @@ static void dtv_build_splash(lv_obj_t *scr)
         d_splash_timer = nullptr;
     }
     d_splash = box(scr, 0, 0, W, H, lv_color_hex(0x000000), 0);
+    lv_obj_add_event_cb(d_splash, [](lv_event_t *) {
+        if (d_splash_timer) {
+            lv_timer_del(d_splash_timer);
+            d_splash_timer = nullptr;
+        }
+        d_splash = d_splash_bar = nullptr;
+    }, LV_EVENT_DELETE, nullptr);
     lv_obj_t *logo = lv_img_create(d_splash);
     lv_img_set_src(logo, &dtv_logo_56);
     lv_obj_align(logo, LV_ALIGN_TOP_MID, 0, 32);

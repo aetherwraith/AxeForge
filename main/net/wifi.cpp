@@ -372,7 +372,7 @@ cJSON *scan()
         cJSON_AddItemToArray(a, o);
     }
     free(recs);
-    if (was_off && settings::get().eth_only) {
+    if (was_off && (settings::get().eth_only || !settings::get().wifi_ssid[0])) {
         s_radio_off = true;
         esp_wifi_stop();
     }

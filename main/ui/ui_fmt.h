@@ -104,9 +104,11 @@ inline void refresh_history_chart(lv_obj_t *chart, lv_chart_series_t *ser, const
     float vmax = 1;
     for (int i = 0; i < len; i++)
         if (hist[i] > vmax) vmax = hist[i];
+    if (vmax > 29000.0f) vmax = 29000.0f;  // lv_coord_t is int16_t; keep below LV_CHART_POINT_NONE (32767)
     lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, (lv_coord_t) (vmax * 1.1f));
     for (int i = 0; i < len; i++) {
         float h = hist[(head + i) % len];
+        if (h > 32766.0f) h = 32766.0f;
         ser->y_points[i] = h > 0 ? (lv_coord_t) h : LV_CHART_POINT_NONE;
     }
     lv_chart_refresh(chart);

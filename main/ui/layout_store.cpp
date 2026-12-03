@@ -117,11 +117,10 @@ bool set_json(const char *in)
         nvs_commit(h);
         nvs_close(h);
     }
-    // the UI only parses the string when it rebuilds, which happens after the
-    // dirty flag below is seen, so the old copy can go now
-    char *old = s_json;
+    static char *s_retired = nullptr;
+    free(s_retired);
+    s_retired = s_json;  // keep one generation alive for concurrent readers
     s_json = n;
-    free(old);
     s_dirty = true;
     ESP_LOGI(TAG, "layout updated");
     return true;

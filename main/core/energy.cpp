@@ -113,7 +113,8 @@ void reset_totals()
 {
     memset(&s_tot, 0, sizeof(s_tot));
     s_tot.magic = MAGIC;
-    s_tot.since = (uint32_t) time(NULL);
+    time_t now = time(NULL);
+    s_tot.since = now > 1700000000 ? (uint32_t) now : 0;
     save();
     ESP_LOGI(TAG, "energy totals reset");
 }

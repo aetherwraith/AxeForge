@@ -317,12 +317,12 @@ static void lock_point(uint16_t freq, uint16_t mv, float ghs)
     ESP_LOGI(TAG, "locked %u MHz @ %u mV (%.0f GH/s)", freq, mv, ghs);
 }
 
-static bool fan_has_headroom()
+static bool fan_has_headroom(bool vr_hot = false)
 {
     const Settings &c = settings::get();
-    return c.fan_mode[0] == 0 && !g_state.quiet &&
-           !(settings::night_active() && c.sched_fan_max > 0) &&
-           g_state.fan_pct < 90;
+    if (g_state.quiet || (settings::night_active() && c.sched_fan_max > 0)) return false;
+    if (vr_hot) return c.fan_mode[1] == 0 && g_state.fan_duty[1] < 90;
+    return c.fan_mode[0] == 0 && g_state.fan_pct < 90;
 }
 
 // Phase 1: climb. Returns false if aborted.
@@ -374,7 +374,8 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
             bool near_power = r.pmax > power_ceiling() * 0.95f;
             bool psu_bad = psu::state().level == psu::Level::Bad;
             bool at_hold = held(f + FREQ_STEP) != f + FREQ_STEP;
-            if (near_thermal && !near_power && !psu_bad && !at_hold && fan_has_headroom() && fan_waits < 2) {
+            bool vr_hot = r.vrmax > vr_ceiling() - THERMAL_MARGIN_C;
+            if (near_thermal && !near_power && !psu_bad && !at_hold && fan_has_headroom(vr_hot) && fan_waits < 2) {
                 fan_waits++;
                 note("Waiting for fan headroom (%.0f%%)", (float) g_state.fan_pct);
                 for (int w = 0; w < 15; w++) {
@@ -407,7 +408,7 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
             continue;
         }
 
-        if (r.verdict == Verdict::Thermal && fan_has_headroom() && fan_waits < 2) {
+        if (r.verdict == Verdict::Thermal && fan_has_headroom(r.vrmax > vr_ceiling()) && fan_waits < 2) {
             fan_waits++;
             note("Waiting for fan headroom (%.0f%%)", (float) g_state.fan_pct);
             for (int w = 0; w < 15; w++) {
@@ -662,26 +663,32 @@ static void tuner_task(void *)
             VfPoint tmp[MAX_VF_POINTS];
             int tmp_n = 0;
             g_state.tuner.phase = TunerPhase::StepUp;
+            if (any_offset()) {
+                clear_offsets();
+                settings::save_later();
+            }
             const uint16_t f_lo = board::clamp_freq(0), f_hi = gates::max_freq();
             const uint16_t step = FREQ_STEP * 4;
             uint16_t mv = board::clamp_mv(cfg.core_mv);
             for (uint16_t f = f_lo; f <= f_hi && tmp_n < MAX_VF_POINTS && !s_restart; f += step) {
                 if (psu::state().level == psu::Level::Bad) break;
-                note("V/F sweep: %.0f MHz @ %.0f mV", (float) f, (float) mv);
-                apply(f, mv);
+                uint16_t actual_f = board::clamp_freq(held(f));
+                note("V/F sweep: %.0f MHz @ %.0f mV", (float) actual_f, (float) mv);
+                apply(actual_f, mv);
                 Result r = measure(WARMUP_S / 2, WINDOW_S, MAX_ERR_PCT, WORST_CHIP_PCT);
                 if (r.verdict == Verdict::Errors && mv + MV_STEP <= gates::max_mv()) {
                     mv += MV_STEP;
-                    apply(f, mv);
+                    apply(actual_f, mv);
                     r = measure(WARMUP_S / 2, WINDOW_S, MAX_ERR_PCT, WORST_CHIP_PCT);
                 }
                 if (r.verdict == Verdict::Aborted) break;
-                if (r.ghs > 1.0f && r.pavg > 0.1f && r.err <= 3.0f) {
+                if (r.verdict == Verdict::Stable && r.ghs > 1.0f && r.pavg > 0.1f && r.err <= 3.0f) {
                     float jth = r.pavg / (r.ghs / 1000.0f);
                     if (tmp_n == 0 || r.ghs > tmp[tmp_n - 1].ghs)
-                        tmp[tmp_n++] = {f, mv, r.ghs, r.pavg, jth, r.err};
+                        tmp[tmp_n++] = {actual_f, mv, r.ghs, r.pavg, jth, r.err};
                 }
                 if (r.verdict == Verdict::Thermal || r.verdict == Verdict::Power) break;
+                if (actual_f < f) break;  // held below f
             }
             s_sweeping = false;
             if (tmp_n > 0) {
@@ -777,7 +784,7 @@ static void tuner_task(void *)
                 if (g_state.tuner.wall == TunerWall::Thermal && (cfg.tuner_chip_c > 0 || cfg.tuner_vr_c > 0) &&
                     r.tmax <= chip_ceiling() - 3.0f && r.vrmax <= vr_ceiling() - 3.0f &&
                     r.pmax <= power_ceiling() * 0.95f) {
-                    uint16_t next_f = board::clamp_freq(best_f + FREQ_STEP);
+                    uint16_t next_f = board::clamp_freq(held(best_f + FREQ_STEP));
                     if (next_f > best_f) {
                         best_f = next_f;
                         snprintf(g_state.tuner.note, sizeof(g_state.tuner.note), "Cool headroom: stepping up to %u MHz",

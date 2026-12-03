@@ -232,7 +232,7 @@ void read_telemetry()
         if (stage >= STAGE_WARN_C) s_stage_hot = true;
         else if (stage < STAGE_WARN_C - STAGE_HYST_C) s_stage_hot = false;
         if (s_stage_hot != was) ESP_LOGW(TAG, "power stage %.1f C: %s", stage, s_stage_hot ? "hot, holding the VR at its ceiling" : "back to normal");
-        if (s_stage_hot && !isnan(vr) && vr < s_limits.vr_ceil_c) vr = s_limits.vr_ceil_c;
+        if (s_stage_hot && !isnan(vr) && vr < s_limits.vr_ceil_c + 0.5f) vr = s_limits.vr_ceil_c + 0.5f;
         static int tick = 0;
         if (++tick % 60 == 0) ESP_LOGI(TAG, "VR %.1f C at the board, power stage %.1f C", temp::vr_board(), stage);
     } else {

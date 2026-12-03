@@ -465,6 +465,8 @@ static void result_task(void *)
     }
 }
 
+static volatile bool s_need_baseline_reset = false;
+
 static void counter_task(void *)
 {
     vTaskDelay(pdMS_TO_TICKS(4000));
@@ -482,9 +484,10 @@ static void counter_task(void *)
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
-        if (s_paused) {
+        if (s_paused || s_need_baseline_reset) {
             // power-up or a clock change in progress: keep off the UART, and take a
             // fresh baseline afterwards (the counters restart with the chips)
+            s_need_baseline_reset = false;
             memset(s_prev_t, 0, sizeof(s_prev_t));
             memset(s_prev_err_t, 0, sizeof(s_prev_err_t));
             dead = 0;
@@ -600,8 +603,12 @@ void start()
 void pause(bool p)
 {
     s_paused = p;
-    if (p) invalidate_all();
-    else if (s_job_task) xTaskNotifyGive(s_job_task);
+    if (p) {
+        s_need_baseline_reset = true;
+        invalidate_all();
+    } else if (s_job_task) {
+        xTaskNotifyGive(s_job_task);
+    }
 }
 
 void kick()

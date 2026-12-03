@@ -27,8 +27,8 @@ static void on_prov(void *, esp_event_base_t, int32_t id, void *data)
     case WIFI_PROV_CRED_RECV: {
         auto *sta = (wifi_sta_config_t *) data;
         Settings &c = settings::get();
-        snprintf(c.wifi_ssid, sizeof(c.wifi_ssid), "%s", (const char *) sta->ssid);
-        snprintf(c.wifi_pass, sizeof(c.wifi_pass), "%s", (const char *) sta->password);
+        snprintf(c.wifi_ssid, sizeof(c.wifi_ssid), "%.32s", (const char *) sta->ssid);
+        snprintf(c.wifi_pass, sizeof(c.wifi_pass), "%.64s", (const char *) sta->password);
         snprintf(g_state.ssid, sizeof(g_state.ssid), "%s", c.wifi_ssid);
         settings::save();
         ESP_LOGW(TAG, "Wi-Fi '%s' received over Bluetooth, connecting", c.wifi_ssid);

@@ -162,6 +162,10 @@ void tick_minute()
 void reset()
 {
     memset(&s_base, 0, sizeof(s_base));
+    memset(s_min_sum, 0, sizeof(s_min_sum));
+    s_min_n = 0;
+    s_drop = 0;
+    s_low_min = 0;
     s_base.version = 1;
     s_since_check_h = 0;
     save();

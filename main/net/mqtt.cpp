@@ -127,7 +127,8 @@ static void publish_state()
 {
     const MinerState &s = g_state;
     const Settings &c = settings::get();
-    const float th = s.hashrate_ghs / 1000.0f;
+    float th = s.hashrate_ghs / 1000.0f;
+    if (!isfinite(th)) th = 0.0f;
     char js[576], t[64];
     const float sx = solar::export_w();
     snprintf(js, sizeof(js),
@@ -166,6 +167,7 @@ static void on_event(void *, esp_event_base_t, int32_t id, void *data)
             snprintf(s_err, sizeof(s_err), "Can't reach the broker");
         break;
     case MQTT_EVENT_DATA: {
+        if (!e->topic || e->current_data_offset != 0) break;
         char t[80], v[16];
         snprintf(t, sizeof(t), "%.*s", e->topic_len, e->topic);
         snprintf(v, sizeof(v), "%.*s", e->data_len, e->data);
@@ -197,6 +199,7 @@ static void stop_client()
         char t[64];
         topic(t, sizeof(t), "avail");
         esp_mqtt_client_publish(s_client, t, "offline", 0, 1, 1);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
     esp_mqtt_client_stop(s_client);
     esp_mqtt_client_destroy(s_client);

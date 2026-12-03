@@ -1328,13 +1328,14 @@ static esp_err_t logs_get(httpd_req_t *req)
     httpd_resp_send_chunk(req, hdr, hlen);
     char esc[512];
     size_t eo = 0;
+    bool send_ok = true;
     auto flush_esc = [&]() {
-        if (eo > 0) {
-            httpd_resp_send_chunk(req, esc, eo);
+        if (eo > 0 && send_ok) {
+            if (httpd_resp_send_chunk(req, esc, eo) != ESP_OK) send_ok = false;
             eo = 0;
         }
     };
-    for (const char *p = text; *p; p++) {
+    for (const char *p = text; *p && send_ok; p++) {
         uint8_t c = (uint8_t) *p;
         if (eo + 6 >= sizeof(esc)) flush_esc();
         if (c == '"' || c == '\\') {
@@ -1357,6 +1358,7 @@ static esp_err_t logs_get(httpd_req_t *req)
     }
     flush_esc();
     free(text);
+    if (!send_ok) return ESP_FAIL;
     httpd_resp_send_chunk(req, "\"}", 2);
     return httpd_resp_send_chunk(req, NULL, 0);
 }
@@ -1788,7 +1790,7 @@ static esp_err_t api_guard(httpd_req_t *req)
                      (uri_eq("/api/metrics") || uri_eq("/api/status") ||
                       uri_eq("/api/swarm") || uri_eq("/api/stats") ||
                       uri_eq("/api/history") || strncmp(req->uri, "/api/logs", 9) == 0);
-    if (otp::enabled() && !ro_bearer && !uri_eq("/api/otp") &&
+    if (otp::enabled() && !ro_bearer && !via_setup_ap(req) && !uri_eq("/api/otp") &&
         (req->method != HTTP_GET ||
          uri_eq("/api/pools") ||
          uri_eq("/api/settings") ||
@@ -1880,19 +1882,25 @@ static void sse_task(void *)
         int slen = snprintf(status_frame, sizeof(status_frame),
                             "event: status\ndata: {\"uptime\":%lu,\"hashrate\":%.2f,\"chipTemp\":%.1f,"
                             "\"vrTemp\":%.1f,\"pin\":%.2f,\"fanPct\":%u,\"accepted\":%lu,\"rejected\":%lu}\n\n",
-                            (unsigned long) s.uptime_s, s.hashrate_ghs, s.chip_temp_max, s.vr_temp,
-                            s.pin, s.fan_pct, (unsigned long) s.shares_accepted, (unsigned long) s.shares_rejected);
+                            (unsigned long) s.uptime_s,
+                            isnan(s.hashrate_ghs) ? 0.0f : s.hashrate_ghs,
+                            isnan(s.chip_temp_max) ? 0.0f : s.chip_temp_max,
+                            isnan(s.vr_temp) ? 0.0f : s.vr_temp,
+                            isnan(s.pin) ? 0.0f : s.pin, s.fan_pct,
+                            (unsigned long) s.shares_accepted, (unsigned long) s.shares_rejected);
+        if (slen >= (int) sizeof(status_frame)) slen = (int) sizeof(status_frame) - 1;
         for (int i = 0; i < 2; i++) {
             httpd_req_t *r = snap[i].req;
             if (!r) continue;
-            bool dead = httpd_resp_send_chunk(r, status_frame, slen) != ESP_OK;
+            bool dead = slen <= 0 || httpd_resp_send_chunk(r, status_frame, slen) != ESP_OK;
             uint32_t next_since = snap[i].log_since;
             if (!dead) {
                 uint32_t next = logbuf::read(snap[i].log_since, raw_log, 1500);
                 if (next != snap[i].log_since && raw_log[0]) {
                     int flen = snprintf(frame, 3072, "event: log\ndata: {\"next\":%lu,\"text\":\"", (unsigned long) next);
                     flen += (int) json_escape(raw_log, frame + flen, 3072 - flen - 8);
-                    flen += snprintf(frame + flen, 3072 - flen, "\"}\n\n");
+                    int tail = snprintf(frame + flen, 3072 - flen, "\"}\n\n");
+                    flen = (flen + tail < 3072) ? flen + tail : 3071;
                     if (httpd_resp_send_chunk(r, frame, flen) != ESP_OK) dead = true;
                     else next_since = next;
                 }

@@ -112,16 +112,18 @@ void set_pct(int channel, float pct)
 uint16_t rpm(int channel)
 {
     if (channel < 0 || channel >= EMC_N) return 0;
-    uint8_t buf[2] = {0, 0};
+    uint8_t lsb = 0, msb = 0;
     {
         Emc e(channel);
         if (!e.ok) return 0;
-        if (i2c_bus::read(EMC2101_ADDR, EMC2101_TACH_LSB, buf, 2) != ESP_OK) return 0;
+        // EMC2101 latches TACH_MSB when TACH_LSB is read first; must be two 1-byte reads.
+        if (i2c_bus::read(EMC2101_ADDR, EMC2101_TACH_LSB, &lsb, 1) != ESP_OK) return 0;
+        if (i2c_bus::read(EMC2101_ADDR, EMC2101_TACH_MSB, &msb, 1) != ESP_OK) return 0;
     }
-    uint16_t raw = buf[0] | (buf[1] << 8);
-    if (raw == 0 || raw == 0xffff) return 0;
+    uint16_t raw = lsb | (msb << 8);
+    if (raw == 0 || raw >= 0xfff8) return 0;
     uint32_t r = 5400000u / raw;
-    return r > 65535 ? 0 : (uint16_t) r;
+    return r > 65535 || r == 82 ? 0 : (uint16_t) r;
 }
 
 bool check()

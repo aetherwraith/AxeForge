@@ -278,6 +278,13 @@ static void b_build_splash(lv_obj_t *scr)
         b_splash_timer = nullptr;
     }
     b_splash = d_box(scr, 0, 0, LCD_H_RES, LCD_V_RES, lv_color_hex(0x000000), 0);
+    lv_obj_add_event_cb(b_splash, [](lv_event_t *) {
+        if (b_splash_timer) {
+            lv_timer_del(b_splash_timer);
+            b_splash_timer = nullptr;
+        }
+        b_splash = b_splash_bar = nullptr;
+    }, LV_EVENT_DELETE, nullptr);
     lv_obj_t *logo = lv_img_create(b_splash);
     lv_img_set_src(logo, &dtv_logo_56);
     lv_img_set_antialias(logo, true);
@@ -379,21 +386,7 @@ static void b_refresh_dash()
     ui_fmt::set_text_fmt_if_changed(b_plate[3], "%u%%", s.fan_pct);
     ui_fmt::set_text_fmt_if_changed(b_tune, "#ff8000 %s#   %u MHz   %u.%02u V   %s", phase_name(s.tuner.phase), s.freq_mhz,
                                     s.core_mv / 1000, (s.core_mv % 1000) / 10, s.tuner.note);
-    static uint16_t s_last_head = 0xffff;
-    static lv_obj_t *s_last_chart = nullptr;
-    if (s.history_head != s_last_head || b_chart != s_last_chart) {
-        s_last_head = s.history_head;
-        s_last_chart = b_chart;
-        float vmax = 1;
-        for (int i = 0; i < AF_HISTORY_LEN; i++)
-            if (s.history[i] > vmax) vmax = s.history[i];
-        lv_chart_set_range(b_chart, LV_CHART_AXIS_PRIMARY_Y, 0, (lv_coord_t) (vmax * 1.1f));
-        for (int i = 0; i < AF_HISTORY_LEN; i++) {
-            float h = s.history[(s.history_head + i) % AF_HISTORY_LEN];
-            b_series->y_points[i] = h > 0 ? (lv_coord_t) h : LV_CHART_POINT_NONE;
-        }
-        lv_chart_refresh(b_chart);
-    }
+    ui_fmt::refresh_history_chart(b_chart, b_series, s.history, AF_HISTORY_LEN, s.history_head);
 }
 
 static void b_refresh_clock()

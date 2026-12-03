@@ -307,8 +307,17 @@ static void oled_task(void *)
             uint8_t p = settings::get().brightness;
             if (last_quiet && p > settings::get().quiet_screen_pct) p = settings::get().quiet_screen_pct;
             if (s_on) {
-                panel_power(p > 0);
-                if (p > 0) panel_contrast(p);
+                if (p == 0) {
+                    s_on = false;
+                    panel_power(false);
+                } else {
+                    panel_contrast(p);
+                }
+            } else if (!last_quiet && p > 0) {
+                s_on = true;
+                panel_power(true);
+                panel_contrast(p);
+                since_draw = 1000;
             }
         }
         int64_t now_ms = esp_timer_get_time() / 1000;

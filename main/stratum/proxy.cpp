@@ -30,6 +30,7 @@ struct ProxyClient {
     int fd = -1;
     bool subscribed = false;
     bool authorized = false;
+    bool discard_line = false;
     uint8_t idx = 0;
     uint16_t fill = 0;
     char buf[RX_BUF_SZ];
@@ -45,7 +46,7 @@ static void close_client(ProxyClient &c)
         close(c.fd);
         c.fd = -1;
     }
-    c.subscribed = c.authorized = false;
+    c.subscribed = c.authorized = c.discard_line = false;
     c.fill = 0;
     c.sent_diff = 0;
 }
@@ -53,10 +54,16 @@ static void close_client(ProxyClient &c)
 static bool send_str(int fd, const char *s)
 {
     size_t len = strlen(s), off = 0;
+    int retries = 0;
     while (off < len) {
         int w = send(fd, s + off, len - off, 0);
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && ++retries <= 5) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
         if (w <= 0) return false;
         off += (size_t) w;
+        retries = 0;
     }
     return true;
 }
@@ -65,14 +72,14 @@ static char *build_notify(const StratumJob &j, bool clean)
 {
     char prev_hex[65];
     work::bin2hex(j.prev_hash_raw, 32, prev_hex);
-    const size_t cap = 2048;
+    const size_t cap = 3072;
     char *msg = (char *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!msg) msg = (char *) malloc(cap);
     if (!msg) return nullptr;
     size_t n = 0;
     buf_printf(msg, cap, n, "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",[",
                j.job_id, prev_hex, j.coinb1 ? j.coinb1 : "", j.coinb2 ? j.coinb2 : "");
-    for (int i = 0; i < j.n_merkle && n + 72 < cap; i++) {
+    for (int i = 0; i < j.n_merkle && n + 72 < cap - 64; i++) {
         char hx[65];
         work::bin2hex(j.merkle[i], 32, hx);
         buf_printf(msg, cap, n, "%s\"%s\"", i ? "," : "", hx);
@@ -197,6 +204,8 @@ static void proxy_task(void *)
             StratumJob next_job = {};
             pools::JobInfo next_info = {};
             if (pools::fetch_job(p, next_job, next_info, &gen)) {
+                bool en_changed = have_job && (p != cur_pool || strcmp(cur_info.en1, next_info.en1) != 0 ||
+                                               cur_info.en2_len != next_info.en2_len);
                 free(cur_job.coinb1);
                 free(cur_job.coinb2);
                 cur_job = next_job;
@@ -204,9 +213,14 @@ static void proxy_task(void *)
                 cur_pool = p;
                 cur_gen = gen;
                 have_job = true;
-                char *notify_msg = build_notify(cur_job, cur_job.clean);
-                for (auto &c : s_clients) send_job(c, notify_msg, cur_info);
-                free(notify_msg);
+                if (en_changed) {
+                    // Upstream extranonce changed (reconnect/failover): drop clients so they re-subscribe cleanly.
+                    for (auto &c : s_clients) close_client(c);
+                } else {
+                    char *notify_msg = build_notify(cur_job, cur_job.clean);
+                    for (auto &c : s_clients) send_job(c, notify_msg, cur_info);
+                    free(notify_msg);
+                }
             }
         }
         fd_set rfds;
@@ -252,12 +266,20 @@ static void proxy_task(void *)
                 char *start = c.buf, *nl;
                 while ((nl = strchr(start, '\n')) != nullptr) {
                     *nl = 0;
-                    if (nl > start) handle_line(c, start, cur_pool, cur_job, cur_info, have_job);
+                    if (c.discard_line) {
+                        c.discard_line = false;
+                    } else if (nl > start) {
+                        handle_line(c, start, cur_pool, cur_job, cur_info, have_job);
+                    }
                     start = nl + 1;
                 }
                 size_t rem = strlen(start);
                 if (start != c.buf) memmove(c.buf, start, rem + 1);
-                c.fill = rem >= RX_BUF_SZ - 1 ? 0 : (uint16_t) rem;
+                if (rem >= RX_BUF_SZ - 1) {
+                    rem = 0;
+                    c.discard_line = true;
+                }
+                c.fill = (uint16_t) rem;
             }
         }
     }

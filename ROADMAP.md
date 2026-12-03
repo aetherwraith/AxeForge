@@ -47,3 +47,9 @@ Ideas and enhancements beyond the current feature set:
     - Optional fleet `api_token` for `sync` / `bulk OTA` / `actions` on OTP-protected fleets, and non-blocking `solar::test` / `pools::test_connect` off the `httpd` task.
 16. **Interactive V/F SVG Chart & `board_*.cpp` / `settings.cpp` Refactors**
     - Plot `vfprof` as an interactive SVG curve in Tuning, consolidate shared `board_*.cpp` boilerplate into `board_common.h`, and convert `settings.cpp` NVS load/save to a descriptor table.
+17. **Hardware Task Watchdog & Supply-Sag Ride-Through**
+    - Enable `esp_task_wdt` on `monitor`/`jobs`/`results`, add fast 3 s `vin` sag ride-through (`-50 MHz` + hold), and add per-chip delta-T thermal runaway alerts.
+18. **`_axeforge._tcp` mDNS Service & Lazy-Sleep Disabled Tasks**
+    - Advertise `_axeforge._tcp` for instant Swarm discovery without probing non-miner hosts, and sleep disabled `sproxy`/`mqtt`/`solar` tasks with `ulTaskNotifyTake`.
+19. **Compressed `/api/screen.bmp`, OLED Burn-In Shift & Expanded CI Checks**
+    - RLE/deflate screen preview (~5–10x smaller) with click-to-navigate, ±1 px OLED burn-in pixel shift, and expanded `api_contract.py` + `check_flasher.py` manifest parity checks.

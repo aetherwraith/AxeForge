@@ -741,22 +741,7 @@ static void refresh_dashboard()
     lv_label_set_text(s_tune_note, t.note);
     lv_bar_set_value(s_tune_bar, t.phase == TunerPhase::Locked || t.phase == TunerPhase::Off ? 100 : t.progress, LV_ANIM_ON);
 
-    // chart: rebuild from the ring buffer only when history advances or chart is rebuilt
-    static uint16_t s_last_hist_head = 0xffff;
-    static lv_obj_t *s_last_chart = nullptr;
-    if (s_chart != s_last_chart || s.history_head != s_last_hist_head) {
-        s_last_chart = s_chart;
-        s_last_hist_head = s.history_head;
-        float vmax = 1;
-        for (int i = 0; i < AF_HISTORY_LEN; i++)
-            if (s.history[i] > vmax) vmax = s.history[i];
-        lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, 0, (lv_coord_t) (vmax * 1.1f));
-        for (int i = 0; i < AF_HISTORY_LEN; i++) {
-            float h = s.history[(s.history_head + i) % AF_HISTORY_LEN];
-            s_series->y_points[i] = h > 0 ? (lv_coord_t) h : LV_CHART_POINT_NONE;
-        }
-        lv_chart_refresh(s_chart);
-    }
+    ui_fmt::refresh_history_chart(s_chart, s_series, s.history, AF_HISTORY_LEN, s.history_head);
 }
 
 static void refresh_chips()

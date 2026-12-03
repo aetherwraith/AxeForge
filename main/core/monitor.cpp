@@ -294,7 +294,6 @@ static void monitor_task(void *)
                 }
                 g_state.fan_duty[i] = d;
             }
-            if (!board::is_powered()) s_last_duty[0] = s_last_duty[1] = 255;
             g_state.fan_pct = (uint8_t) duty[0];
 
             // ---- hard limits: these cut power, no questions asked ----
@@ -465,6 +464,7 @@ static void monitor_task(void *)
                 snprintf(g_state.fault, sizeof(g_state.fault), "%s", e == board::Error::None ? "" : board::error_text(e));
                 if (e == board::Error::None) {
                     price_paused = false;
+                    s_pause_duty[0] = s_pause_duty[1] = 255;
                     resume_fails = 0;
                     g_state.status = SysStatus::Connecting;
                     miner::pause(false);

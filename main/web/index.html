@@ -858,7 +858,7 @@ async function tick(){try{S=await (await fetch('/api/status')).json()}catch(e){r
   <span class="meta" style="color:var(--green)">${p.accepted}</span>/<span class="meta" style="color:var(--red)">${p.rejected}</span>${p.stale?` <span class="meta">(${p.stale} stale)</span>`:''}${p.connected&&p.pingMs?`<span class="meta" title="Share response: from sending a share to the pool's answer">${p.pingMs} ms</span>`:''}</div>`:'').join('')||'<span class="meta">No pools enabled</span>';
  $('pbest').textContent=sfx(S.pool.bestDiff);$('pbests').textContent=sfx(S.pool.sessionBest);$('pblk').textContent=S.pool.blocks;
  const N=S.net||{};$('pnet').innerHTML=N.rttMs?`<b>${N.rttMs.toFixed(0)}</b> ms`+(N.lossPct?` · <b style="color:var(--${N.lossPct>=10?'red':'orange'})">${N.lossPct.toFixed(0)}%</b> loss`:' · no loss'):(N.target?'no answer':'--');
- const ap=S.pools.find(p=>p.enabled&&p.connected&&p.pingMs);$('presp').innerHTML=ap?`<b>${ap.pingMs}</b> ms`+(S.pools.filter(p=>p.enabled).length>1?` <span class="meta">${esc(ap.host)}</span>`:''):'--';
+ const ap=S.pools.find(p=>p.enabled&&p.connected&&p.pingMs!=null);$('presp').innerHTML=ap?`<b>${ap.pingMs}</b> ms`+(S.pools.filter(p=>p.enabled).length>1?` <span class="meta">${esc(ap.host)}</span>`:''):'--';
  const w=S.weather,ws=JSON.stringify(w);if(ws!=wxSig){wxSig=ws;$('wxt').textContent=w.valid?w.temp.toFixed(0)+'°':'--';$('wxi').innerHTML=w.valid?wxIcon(w.code,w.isDay):'';
   $('wxd').innerHTML=w.valid?`L <b>${w.tmin.toFixed(0)}°</b> H <b>${w.tmax.toFixed(0)}°</b> · feels ${w.feels.toFixed(0)}° · ${w.humidity}% hum · ${w.wind.toFixed(0)} ${cfg.fahr?'mph':'km/h'}`:'';
   const DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],d0=new Date().getDay();
@@ -1118,13 +1118,15 @@ $('canvas').addEventListener('pointerdown',e=>{const el=e.target.closest('.wd');
  sel=+el.dataset.i;const w=L.pages[ep][sel],r=$('canvas').getBoundingClientRect();
  drag={mode:e.target.classList.contains('rs')?'size':'move',sx:e.clientX,sy:e.clientY,o:{...w},cw:r.width/12,ch:r.height/8};
  e.target.setPointerCapture?.(e.pointerId);drawCanvas()});
-window.addEventListener('pointermove',e=>{if(!drag)return;const w=L.pages[ep][sel],dx=Math.round((e.clientX-drag.sx)/drag.cw),dy=Math.round((e.clientY-drag.sy)/drag.ch);let n={...w};
+window.addEventListener('pointermove',e=>{if(!drag)return;const w=(L.pages[ep]||[])[sel];if(!w)return;const dx=Math.round((e.clientX-drag.sx)/drag.cw),dy=Math.round((e.clientY-drag.sy)/drag.ch);let n={...w};
  if(drag.mode=='move'){n.x=Math.max(0,Math.min(12-w.w,drag.o.x+dx));n.y=Math.max(0,Math.min(8-w.h,drag.o.y+dy))}
  else{n.w=Math.max(1,Math.min(12-w.x,drag.o.w+dx));n.h=Math.max(1,Math.min(8-w.y,drag.o.h+dy))}
- if(!overlaps(L.pages[ep],sel,n.x,n.y,n.w,n.h)&&(n.x!=w.x||n.y!=w.y||n.w!=w.w||n.h!=w.h)){Object.assign(w,n);drawCanvas()}});
-window.addEventListener('pointerup',()=>{drag=null});
+ if(!overlaps(L.pages[ep],sel,n.x,n.y,n.w,n.h)&&(n.x!=w.x||n.y!=w.y||n.w!=w.w||n.h!=w.h)){Object.assign(w,n);
+  const el=document.querySelector(`.wd[data-i="${sel}"]`);if(el){el.style.left=(w.x/12*100)+'%';el.style.top=(w.y/8*100)+'%';el.style.width=(w.w/12*100)+'%';el.style.height=(w.h/8*100)+'%'}}});
+window.addEventListener('pointerup',()=>{if(drag){drag=null;drawCanvas()}});
+window.addEventListener('pointercancel',()=>{if(drag){drag=null;drawCanvas()}});
 async function saveLayout(){await act('/api/layout',JSON.stringify(L));const k=ep?'v':'u';
- if(!order.find(p=>p.k==k&&p.on)){order.find(p=>p.k==k).on=true;renderPages();await savePages()}setTimeout(()=>showKind(k),500)}
+ const pk=order.find(p=>p.k==k);if(pk&&!pk.on){pk.on=true;renderPages();await savePages()}setTimeout(()=>showKind(k),500)}
 function clearLayout(){if(confirm('Remove all widgets from this page?')){L.pages[ep]=[];sel=-1;drawCanvas()}}
 
 /* ---------------- logs */
@@ -1265,8 +1267,8 @@ function startSse(){if(!window.EventSource)return;const es=new EventSource('/api
   $('hrv').textContent=x[0];$('hru').textContent=x[1];$('kup').textContent=dur(d.uptime);
   const pwr=d.pin??d.power;if(pwr!=null){const m={...S,chipTemp:d.chipTemp,vrTemp:d.vrTemp,power:pwr,fanPct:d.fanPct};
    if(cfg.tiles==1)meters(m,L);else barTiles(m,L)}}catch(ex){}});
- es.addEventListener('log',e=>{if(cur!='system'||logPaused)return;try{const r=JSON.parse(e.data);if(r.text){const parts=r.text.split('\n');
-  if(logLines.length&&logSince)logLines[logLines.length-1]+=parts.shift();logLines.push(...parts);if(logLines.length>2000)logLines=logLines.slice(-1500);renderLog();logSince=r.next}}catch(ex){}})}
+ es.addEventListener('log',e=>{try{const r=JSON.parse(e.data);if(r.text){const parts=r.text.split('\n');
+  if(logLines.length&&logSince)logLines[logLines.length-1]+=parts.shift();logLines.push(...parts);if(logLines.length>2000)logLines=logLines.slice(-1500);if(cur=='system'&&!logPaused)renderLog();logSince=r.next}}catch(ex){}});}
 async function vfSweep(){await act('/api/tuner/sweep','{}');setTimeout(loadVf,4000)}
 async function loadVf(){try{const r=await (await fetch('/api/tuner/profile')).json();const pts=r.points||[];$('vfwrap').style.display=pts.length||r.sweeping?'':'none';
  $('vftbl').innerHTML=pts.length?'<tr><th>MHz</th><th>mV</th><th>GH/s</th><th>Watts</th><th>J/TH</th><th>Err%</th></tr>'+pts.map(p=>`<tr><td>${p.freq}</td><td>${p.mv}</td><td>${p.ghs}</td><td>${p.watts}</td><td>${p.jth}</td><td>${p.err}</td></tr>`).join(''):'<tr><td>Sweeping V/F curve...</td></tr>';

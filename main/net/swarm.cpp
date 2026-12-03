@@ -182,11 +182,11 @@ static http::Session &peer_sess(const char *ip)
     static struct {
         char ip[16];
         http::Session hs;
-    } s_cache[6];
+    } s_cache[10];
     static int s_rr = 0;
     for (auto &c : s_cache)
         if (strcmp(c.ip, ip) == 0) return c.hs;
-    int idx = s_rr++ % 6;
+    int idx = s_rr++ % 10;
     s_cache[idx].hs.reset();
     snprintf(s_cache[idx].ip, sizeof(s_cache[idx].ip), "%s", ip);
     return s_cache[idx].hs;
@@ -669,8 +669,8 @@ uint8_t fleet_clock_pct()
     if ((!c.fleet_budget_w && !c.fleet_temp_c) || !s_lock) return 100;
     float total_w = g_state.pin > 0 ? g_state.pin : 0;
     float max_t = g_state.chip_temp_max;
-    const float self_jth = g_state.hashrate_ghs > 1 ? g_state.pin / (g_state.hashrate_ghs / 1000.0f) : 999.0f;
-    int worse_or_eq = 0, peers_online = 0;
+    const float self_jth = g_state.hashrate_ghs > 1 ? g_state.pin / (g_state.hashrate_ghs / 1000.0f) : 0.0f;
+    int worse = 0, peers_online = 0;
     {
         Lock l;
         for (int i = 0; i < s_count; i++) {
@@ -679,24 +679,32 @@ uint8_t fleet_clock_pct()
             peers_online++;
             if (p.power > 0) total_w += p.power;
             if (p.temp > max_t) max_t = p.temp;
-            float pj = p.ghs > 1 && p.power > 0 ? p.power / (p.ghs / 1000.0f) : 0;
-            if (pj > 0 && self_jth >= pj) worse_or_eq++;
+            float pj = p.ghs > 1 && p.power > 0 ? p.power / (p.ghs / 1000.0f) : 0.0f;
+            if (pj > 0 && self_jth > 0 && (self_jth > pj || (self_jth - pj > -0.05f && self_jth - pj < 0.05f && strcmp(g_state.ip, p.ip) > 0)))
+                worse++;
         }
     }
     uint8_t cap = 100;
     static bool s_fleet_hot = false;
+    static bool s_fleet_budget = false;
     if (c.fleet_temp_c > 0) {
         if (max_t >= c.fleet_temp_c) s_fleet_hot = true;
         else if (max_t <= c.fleet_temp_c - 2.0f) s_fleet_hot = false;
-        if (s_fleet_hot && g_state.chip_temp_max >= max_t - 0.5f) cap = 70;
+        if (s_fleet_hot && g_state.chip_temp_max >= max_t - 1.0f) cap = 70;
     } else {
         s_fleet_hot = false;
     }
-    if (c.fleet_budget_w > 0 && total_w > c.fleet_budget_w && (!peers_online || worse_or_eq >= (peers_online + 1) / 2)) {
-        uint8_t p = (uint8_t) (100.0f * c.fleet_budget_w / total_w);
-        if (p < 50) p = 50;
-        if (p > 95) p = 95;
-        if (p < cap) cap = p;
+    if (c.fleet_budget_w > 0) {
+        if (total_w > c.fleet_budget_w) s_fleet_budget = true;
+        else if (total_w <= c.fleet_budget_w * 0.92f) s_fleet_budget = false;
+        if (s_fleet_budget && (!peers_online || worse >= (peers_online + 1) / 2)) {
+            uint8_t p = (uint8_t) (100.0f * c.fleet_budget_w / (total_w > 1 ? total_w : 1));
+            if (p < 50) p = 50;
+            if (p > 90) p = 90;
+            if (p < cap) cap = p;
+        }
+    } else {
+        s_fleet_budget = false;
     }
     return cap;
 }

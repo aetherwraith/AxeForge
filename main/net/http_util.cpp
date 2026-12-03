@@ -136,8 +136,10 @@ char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet)
         }
         if (esp_http_client_open(c, 0) == ESP_OK) {
             char *buf = read_resp(c, url, max_len, quiet);
-            if (!buf) reset();  // non-200 or read error: drop socket so unread body never desyncs next call
-            return buf;
+            if (buf) return buf;
+            reset();  // non-200 or read/EOF error: drop socket and retry if reused
+            if (!reused) return NULL;
+            continue;
         }
         reset();
         if (!reused) break;  // fresh connection failed: don't retry
