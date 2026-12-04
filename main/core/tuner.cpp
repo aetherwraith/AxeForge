@@ -118,7 +118,10 @@ static void note(const char *fmt, float a = 0, float b = 0)
 // quiet hours, solar and heater pause the search and the watch; the tuned point stays saved
 static bool should_abort()
 {
-    return s_restart || !settings::get().autotune || !board::is_powered() || throttle::pct() < 100;
+    // Fault: the chips are cut, or being brought back up by the monitor's retry (powered
+    // before they are counted); a search measuring then saw a chain that wasn't running
+    return s_restart || !settings::get().autotune || !board::is_powered() || throttle::pct() < 100 ||
+           g_state.status == SysStatus::Fault;
 }
 
 // The input power the tuner may use: the board's limit, or the user's cap below it.
@@ -525,7 +528,7 @@ static void tuner_task(void *)
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
-        if (!board::is_powered() || !g_state.pool_connected) {
+        if (!board::is_powered() || !g_state.pool_connected || g_state.status == SysStatus::Fault) {
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }

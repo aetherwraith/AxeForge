@@ -95,6 +95,8 @@ static RTC_NOINIT_ATTR struct {
 } s_note;
 
 static void emergency(SysStatus status, const char *why);
+// the clock and voltage running when the last power cut came: a retry never starts above it
+static uint16_t s_cut_freq = 0, s_cut_mv = 0;
 
 // The watchdog's answer to a silent chain (the "flatline", see miner.cpp): power
 // the chips down and up again at the same clock and voltage, as a restart does,
@@ -145,6 +147,10 @@ static void emergency(SysStatus status, const char *why)
              (unsigned long) g_state.uptime_s);
     s_note.magic = EMERGENCY_NOTE_MAGIC;
     ESP_LOGE(TAG, "readings: %s", s_note.text);
+    if (board::is_powered()) {
+        s_cut_freq = board::freq_mhz();
+        s_cut_mv = board::core_mv();
+    }
     miner::pause(true);
     board::shutdown();
     g_state.status = status;
@@ -451,6 +457,14 @@ static void monitor_task(void *)
                 ESP_LOGW(TAG, "retrying after fault (%d/%d)", fault_retries, MAX_FAULT_RETRIES);
                 uint16_t f = cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
+                // A search runs below the saved start point (it starts at stock): a chip
+                // that stopped at 600 MHz / 1150 mV was brought back at 700 MHz / 1280 mV
+                // and the chain came up short (a NerdQaxe++ rev6.1). Back down from the
+                // point that failed, not from a higher one.
+                if (s_cut_freq && f > s_cut_freq) {
+                    f = s_cut_freq;
+                    mv = s_cut_mv;
+                }
                 uint16_t lower = board::clamp_freq(f - RECOVERY_FREQ_DROP);
                 // The saved point itself may be what fails (#89: 0 chips at 450 MHz /
                 // 1.2 V on a Naja Duo, on every boot). From the second retry on, use
