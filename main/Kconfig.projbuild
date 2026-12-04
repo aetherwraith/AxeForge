@@ -174,7 +174,6 @@ menu "AxeForge"
             default 650 if AF_BOARD_BITAIR  # 25 W budget; 600 MHz drew ~19 W in skot's bring-up
             default 700 if AF_BOARD_NAJA  # #92: 465-680 MHz run on stock AxeOS, which sets no limit
             default 500 if AF_BOARD_NEXUS  # stock v1.0.2 stops at 450; 475 MHz / 975 mV ran clean
-            default 550 if AF_BOARD_BS1  # top of the stock frequency list
             default 440 if AF_BOARD_GAIA  # top of the stock list; ~31 A at 1 V there
             default 750
         config AF_MAX_CORE_MV
@@ -184,7 +183,6 @@ menu "AxeForge"
             default 1350 if AF_BOARD_NERDQX
             default 1250 if AF_BOARD_NAJA
             default 1000 if AF_BOARD_NEXUS  # stock allows 1050, but that draws ~185 W, over the 170 W cap
-            default 1080 if AF_BOARD_BS1  # top of the stock voltage list
             default 1040 if AF_BOARD_GAIA  # top of the stock voltage list
             default 1300
         config AF_MIN_CORE_MV
