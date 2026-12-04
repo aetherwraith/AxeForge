@@ -317,6 +317,11 @@ static void on_counter(int chip, uint32_t cnt, bool is_error)
     if (dt <= 0) return;
     // each count is 2^32 hashes
     float ghs = (float) ((double) dc * 4294967296.0 / (double) dt / 1000.0);
+    // Chips that missed the count share chip 1's address, and their counters take
+    // turns answering: a jump between them read as 335 million TH/s for one chip.
+    // Nothing above four times what a chip can do at this clock is a real reading.
+    const float top = 4.0f * (float) (g_state.freq_mhz > 100 ? g_state.freq_mhz : 100) * asic::SMALL_CORES / 1000.0f;
+    if (ghs > top) return;
     portENTER_CRITICAL(&s_win_mux);
     if (is_error) {
         g_state.chip_err_ghs[chip] = ghs;

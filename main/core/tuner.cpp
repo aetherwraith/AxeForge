@@ -542,8 +542,13 @@ static void tuner_task(void *)
             // A new search climbs; it never jumps above the board's stock point in
             // one step. A start point above it (typed in, or a stale form, #89) put
             // a Naja Duo straight at 1.2 V and over its power limit.
-            apply(cfg.freq_mhz < AF_STOCK_FREQ_MHZ ? cfg.freq_mhz : AF_STOCK_FREQ_MHZ,
-                  cfg.core_mv < AF_STOCK_MV ? cfg.core_mv : AF_STOCK_MV);
+            // The voltage stays where the chips run now: they ran it at a higher clock,
+            // and less clock at the same voltage is stable. Dropping to the stock
+            // voltage with the clock stopped a chip within seconds on a NerdQaxe++
+            // that needs 1200 mV at 600 MHz, and the chain came back short after.
+            uint16_t start_mv = cfg.core_mv < AF_STOCK_MV ? cfg.core_mv : AF_STOCK_MV;
+            if (board::is_powered() && board::core_mv() > start_mv) start_mv = board::core_mv();
+            apply(cfg.freq_mhz < AF_STOCK_FREQ_MHZ ? cfg.freq_mhz : AF_STOCK_FREQ_MHZ, start_mv);
         }
 
         uint16_t best_f = board::freq_mhz(), best_mv = board::core_mv();

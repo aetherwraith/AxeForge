@@ -460,10 +460,11 @@ static void monitor_task(void *)
                 // A search runs below the saved start point (it starts at stock): a chip
                 // that stopped at 600 MHz / 1150 mV was brought back at 700 MHz / 1280 mV
                 // and the chain came up short (a NerdQaxe++ rev6.1). Back down from the
-                // point that failed, not from a higher one.
+                // clock that failed, not from a higher one, and keep the higher of the
+                // two voltages: that chip had stopped for want of voltage.
                 if (s_cut_freq && f > s_cut_freq) {
                     f = s_cut_freq;
-                    mv = s_cut_mv;
+                    if (s_cut_mv > mv) mv = s_cut_mv;
                 }
                 uint16_t lower = board::clamp_freq(f - RECOVERY_FREQ_DROP);
                 // The saved point itself may be what fails (#89: 0 chips at 450 MHz /
