@@ -38,6 +38,13 @@ static volatile int s_page_delta = 0;
 static bool s_on = true;
 static bool s_ok = false;
 static bool s_flip = false;
+static bool s_asleep = false;
+
+static uint8_t oled_level(uint8_t pct)
+{
+    if (g_state.quiet && pct > settings::get().quiet_screen_pct) pct = settings::get().quiet_screen_pct;
+    return pct;
+}
 
 // ------------------------------------------------------------------ panel
 static bool cmd(const uint8_t *c, size_t n)
@@ -297,28 +304,23 @@ static void oled_task(void *)
     int64_t last_input_ms = esp_timer_get_time() / 1000;
     uint32_t blocks_seen = g_state.blocks_found;
     uint8_t last_scroff = settings::get().screen_off_min;
+    uint8_t last_scrdim = settings::get().screen_dim_pct;
     bool last_quiet = false;
+    auto apply_level = [&](uint8_t p) {
+        s_on = (p > 0);
+        panel_power(s_on);
+        if (s_on) {
+            panel_contrast(p);
+            since_draw = 1000;
+        }
+    };
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(50));
         since_draw += 50;
         identify_tick();
         if (g_state.quiet != last_quiet) {
             last_quiet = g_state.quiet;
-            uint8_t p = settings::get().brightness;
-            if (last_quiet && p > settings::get().quiet_screen_pct) p = settings::get().quiet_screen_pct;
-            if (s_on) {
-                if (p == 0) {
-                    s_on = false;
-                    panel_power(false);
-                } else {
-                    panel_contrast(p);
-                }
-            } else if (!last_quiet && p > 0) {
-                s_on = true;
-                panel_power(true);
-                panel_contrast(p);
-                since_draw = 1000;
-            }
+            apply_level(oled_level(s_asleep ? settings::get().screen_dim_pct : settings::get().brightness));
         }
         int64_t now_ms = esp_timer_get_time() / 1000;
         bool pressed = gpio_get_level(PIN_BOOT) == 0;
@@ -327,16 +329,19 @@ static void oled_task(void *)
             held_ms += 50;
             if (held_ms >= LONG_PRESS_MS && !long_done) {
                 long_done = true;
-                s_on = !s_on;
-                panel_power(s_on);
-                if (s_on) since_draw = 1000;
+                s_asleep = false;
+                if (s_on) {
+                    s_on = false;
+                    panel_power(false);
+                } else {
+                    apply_level(oled_level(settings::get().brightness));
+                }
             }
         } else if (held_ms) {
             if (!long_done) {
-                if (!s_on) {
-                    s_on = true;
-                    panel_power(true);
-                    since_draw = 1000;
+                if (s_asleep || !s_on) {
+                    s_asleep = false;
+                    apply_level(oled_level(settings::get().brightness));
                 } else {
                     s_page_delta = s_page_delta + 1;
                 }
@@ -349,26 +354,30 @@ static void oled_task(void *)
         if (alarm) {
             last_input_ms = now_ms;
             blocks_seen = g_state.blocks_found;
-            if (!s_on) {
-                s_on = true;
-                panel_power(true);
-                since_draw = 1000;
+            if (s_asleep || !s_on) {
+                s_asleep = false;
+                apply_level(oled_level(settings::get().brightness));
             }
         } else {
             uint8_t min = settings::get().screen_off_min;
+            uint8_t dim_cfg = settings::get().screen_dim_pct;
             if (min != last_scroff) {
                 last_scroff = min;
                 last_input_ms = now_ms;
-                if (min == 0 && !s_on) {
-                    s_on = true;
-                    panel_power(true);
-                    since_draw = 1000;
+                if (min == 0 && (s_asleep || !s_on)) {
+                    s_asleep = false;
+                    apply_level(oled_level(settings::get().brightness));
                 }
             }
-            if (s_on && min && now_ms - last_input_ms > (int64_t) min * 60000) {
-                s_on = false;
-                panel_power(false);
-                ESP_LOGI(TAG, "screen off after %u min idle", min);
+            if (dim_cfg != last_scrdim) {
+                last_scrdim = dim_cfg;
+                if (s_asleep) apply_level(oled_level(dim_cfg));
+            }
+            if (!s_asleep && min && now_ms - last_input_ms > (int64_t) min * 60000) {
+                s_asleep = true;
+                uint8_t dim = oled_level(dim_cfg);
+                apply_level(dim);
+                ESP_LOGI(TAG, "screen %s (%u%%) after %u min idle", dim ? "dimmed" : "off", dim, min);
             }
         }
         int rot = settings::get().page_rotate_s;
