@@ -20,7 +20,7 @@ AxeForge runs on 24 boards: the NerdQAxe family and most Bitaxes, plus a few oth
 
 ### At a glance
 
-- **Auto-tuner** that climbs until a heat, power or error wall, trims the voltage back, and gives each chip its own clock when it can go faster.
+- **Auto-tuner** that climbs until a heat (with fan headroom `< 90%`), power or error wall, trims the voltage back, maps a persistent V/F Pareto profile, and gives each chip its own clock when it can go faster.
 - **Up to 4 pools** over Stratum V1, V1 with TLS, or Stratum V2, split by percentage or as failover, plus a check that a solo block would really pay your address.
 - **Watchdogs** that restart the chips if they go quiet (the AxeOS "flatline") and reconnect a pool that stops answering.
 - **Hard safety limits** compiled in: power, temperature, fan stall and lost-voltage cut-offs that the web UI can't switch off.
@@ -29,11 +29,11 @@ AxeForge runs on 24 boards: the NerdQAxe family and most Bitaxes, plus a few oth
 - **Quiet hours** for a miner in the bedroom: a lower clock, capped fans and a dimmed screen at night, with the tune kept for the morning.
 - **Daily report** on Discord or Telegram: hashrate, shares, best share, energy and cost for the day in one message.
 - **Solar surplus and heater mode**: mine on the power you'd otherwise export, or run hard only when the room needs heat.
-- **Home Assistant** over MQTT with auto-discovery, and **Swarm control** to update or quiet every miner at once.
-- **Health watch**: a 24 h power-supply graph, each chip's error rate against its own normal, and an alert when the hashrate drops.
+- **Home Assistant** over MQTT with auto-discovery, and **Swarm control** to update, sync, budget power/thermals, apply presets, or quiet every miner at once.
+- **Health watch**: a 24 h power-supply graph, each chip's error rate against its own normal, fan bearing baseline, and an alert when the hashrate drops.
 - **Screen pages** for the History, the bitcoin price and your solo lottery odds, and confetti for a new best share.
 - **History** kept over restarts: power cuts, brownouts, crashes, faults and watchdog restarts with the time they happened.
-- **Extras**: Swarm view of every miner on your network, Discord and Telegram alerts, electricity-price pausing, a power-supply check, two-factor login and Ethernet.
+- **Extras**: Swarm view of every miner on your network, Discord and Telegram alerts (including mempool fee/pool alerts), LAN Stratum V1 mini-proxy (port `3334`), electricity-price pausing, a power-supply check, two-factor login with optional read-only Bearer API token, live SSE stream (`/api/events`), and Ethernet.
 
 Every board below has been run by owners, apart from the ones marked otherwise. Keep a backup of your stock flash so you can always go back (see [Flashing](#flashing)).
 
@@ -96,7 +96,7 @@ Every board below has been run by owners, apart from the ones marked otherwise. 
 - **Auto-tuner (max stable hashrate):**
   1. **Climb:** starts at the board's stock point (600 MHz / 1150 mV on the NerdQaxe++) and adds 12 MHz per step. Each step gets a 2 min warm-up and then a 5 min measurement.
   2. If the hardware error rate goes above 1%, or hashrate drops below 92% of the theoretical value, it adds 10 mV (at most 4 times per frequency).
-  3. It stops at the first wall: errors that voltage can't fix, the chip/VR temperature ceiling, the power ceiling, or the max frequency.
+  3. It stops at the first wall: errors that voltage can't fix, the chip/VR temperature ceiling (once fan duty reaches 90% or more so fans have no headroom left), regulator droop, the power ceiling, or the max frequency.
   4. **Trim:** at the best frequency, it lowers the voltage while the miner stays stable, then adds 10 mV back as a safety margin. This keeps the same hashrate with lower temps.
   5. **Per-chip clocks** (boards with more than one chip, except the Nexus): once locked, every chip that can go faster steps up 12 MHz at a time, up to +48 MHz over the chain clock. All chips are tried together and each one is judged by its own error count, so the weakest chip no longer holds the others back.
   6. **Watch:** it saves the result to flash, re-checks every 10 min and drops 12 MHz if the miner drifts unstable (for example, when the room warms up). If a raised chip is the one with the errors, only that chip goes down a step.
@@ -130,7 +130,7 @@ Every board below has been run by owners, apart from the ones marked otherwise. 
   - The monitor that handles all of this runs on its own task, separate from the tuner.
 - **Swarm:** one page with every miner on your network (AxeForge, AxeOS/Bitaxe, NerdQAxe stock firmware): hashrate, temperature, power, shares, best difficulty and uptime, plus totals. *Scan network* finds them; you can also add an address by hand. This miner polls the others itself, so the API protection stays strict and no CORS is needed.
 - **Themes:** *Forge* (dark neon), *Paper* (minimal, e-ink style: ink on paper, hairline rules, no glow), *Ember* (dark, Bitcoin orange) or *DTV* (the DTV Electronics look: AMOLED black and orange, a live black hole behind the web UI, and its own screen pages with the DTV logo). One setting changes both the screen and the web UI.
-- **Fans:** both fan headers are detected on boards that have two (one on the NerdAxe); a header counts as connected once its fan has been seen spinning. Each fan can run on *Auto* or a fixed *Manual* speed. A PI controller keeps the hottest chip at the target you set (default 60 °C). The VR fan follows the hotter of the two loops. Within 3 °C of a tuner ceiling the fans go to 100 % regardless of the target, and both fan speeds are shown.
+- **Fans:** both fan headers are detected on boards that have two (one on the NerdAxe); a header counts as connected once its fan has been seen spinning. Each fan can run on *Auto* (a PI controller targeting the chip temperature, default 60 °C, or a 3-point fan curve) or a fixed *Manual* speed. The VR fan follows the hotter of the two loops. Within 3 °C of a tuner ceiling the fans go to 100 % regardless of the target, and both fan speeds are shown.
 - **Payout check that can act:** by default a coinbase that doesn't pay you is only shown in red. Under *Pools → Solo payout check* you can tell the miner to send that pool no work at all, and set the highest pool fee you accept. The other pools carry on; the pool gets work again as soon as a template pays you.
 - **Best shares and 24-hour charts:** the 10 best shares (difficulty, time, pool, chip), kept across reboots, and hashrate, chip temperature and power for the last 24 hours, one point per 5 minutes.
 - **Notifications:** Discord (webhook) and Telegram (bot) messages for a found block, a new best share, faults and power cuts, no pool for 5 minutes, and the miner starting. Pick which ones under *System → Notifications*.
@@ -159,7 +159,7 @@ The pages and their order are set in the web UI (Display → Pages & order). Sho
 
 Other controls and alerts:
 - Long-press **BTN1** turns the backlight on or off.
-- *Screen off after* (Display tab: never, 1, 5, 15, 30 or 60 minutes) turns the backlight off when no button was pressed and no setting saved for that long. The first press only wakes the screen. Faults, overheating and a found block wake it by themselves.
+- *Screen off after* (Display tab: never, 1, 5, 15, 30 or 60 minutes) turns the backlight off when no button was pressed and no setting saved for that long, or dims to *Idle screen dim* (%) when set above 0 (on both LCDs and 128×32 OLEDs). The first press only wakes the screen. Faults, overheating and a found block wake it by themselves.
 - Long-press **BTN2** restarts the auto-tune search.
 - A red banner shows faults and overheating.
 - If you ever find a block, the banner flashes **BLOCK FOUND!**
@@ -249,7 +249,18 @@ If the web flasher is down (or you'd rather not use a browser), flash over USB w
 | Bitaxe Ultra Hex | `axeforge-ultrahex.bin` | `axeforge-ultrahex-factory.bin` |
 | Bitaxe Supra | `axeforge-supra.bin` | `axeforge-supra-factory.bin` |
 | Bitaxe Gamma | `axeforge-gamma.bin` | `axeforge-gamma-factory.bin` |
+| Heatbit Bitair | `axeforge-bitair.bin` | `axeforge-bitair-factory.bin` |
 | Bitaxe Naja Duo | `axeforge-naja.bin` | `axeforge-naja-factory.bin` |
+| Bitaxe Max | `axeforge-max.bin` | `axeforge-max-factory.bin` |
+| Bitaxe Ultra | `axeforge-ultra.bin` | `axeforge-ultra-factory.bin` |
+| Bitaxe Gamma Duo | `axeforge-gammaduo.bin` | `axeforge-gammaduo-factory.bin` |
+| Bitaxe GT | `axeforge-gt.bin` | `axeforge-gt-factory.bin` |
+| Bitaxe Gamma Hex | `axeforge-gammahex.bin` | `axeforge-gammahex-factory.bin` |
+| Nexus S1 | `axeforge-nexus.bin` | `axeforge-nexus-factory.bin` |
+| Bitfortun BS-1 | `axeforge-bs1.bin` | `axeforge-bs1-factory.bin` |
+| NerdAxe Gaia | `axeforge-gaia.bin` | `axeforge-gaia-factory.bin` |
+| BitForge Nano | `axeforge-bitforgenano.bin` | `axeforge-bitforgenano-factory.bin` |
+| HX-6 | `axeforge-hx6.bin` | `axeforge-hx6-factory.bin` |
 
 1. Install esptool (needs Python 3):
 
@@ -312,13 +323,13 @@ idf.py menuconfig   # optional: pins / limits
 idf.py build        # NerdQaxe++
 ```
 
-Every other board builds in its own directory from `sdkconfig.defaults.<board>` (`nerdaxe`, `nerdqaxeplus`, `nerdoctaxeplus`, `nerdoctaxegamma`, `nerdqx`, `suprahex`, `ultrahex`, `supra`, `gamma`, `naja`):
+Every other board builds in its own directory from `sdkconfig.defaults.<board>` (`nerdaxe`, `nerdqaxeplus`, `nerdoctaxeplus`, `nerdoctaxegamma`, `nerdqx`, `suprahex`, `ultrahex`, `supra`, `gamma`, `bitair`, `naja`, `max`, `ultra`, `gammaduo`, `gt`, `gammahex`, `hx6`, `nexus`, `bs1`, `gaia`, `bitforgenano`):
 
 ```bash
 idf.py -B build_nerdqx -D SDKCONFIG=build_nerdqx/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.nerdqx" build
 ```
 
-Unit tests for the code that doesn't touch hardware (difficulty, coinbase and merkle building, template decoding, the payout check, SV2 parsers) and for the TPS546 regulator setup against a fake part run on a PC with the normal compiler, no ESP-IDF needed. They need `g++`, `make` and `libmbedtls-dev`:
+Unit tests for the code that doesn't touch hardware (difficulty, coinbase and merkle building, template decoding, the payout check, SV2 parsers) and for the TPS546 regulator setup against a fake part run on a PC with the normal compiler, no ESP-IDF needed. They need `g++`, `make`, `libmbedtls-dev` and `libcjson-dev`:
 
 ```bash
 make -C test
@@ -344,7 +355,6 @@ A release tag also publishes the web flasher (`flasher/`) to GitHub Pages with t
 ## Not supported yet
 
 - One pool per ASIC: not possible on this hardware (see above).
-- Bitaxe models other than the Supra Hex, Ultra Hex, Supra, Gamma and Naja Duo (Ultra, Max, GT, Gamma Duo, Gamma Hex).
 
 ## Credits / license
 

@@ -2,7 +2,33 @@
 
 Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workflow puts that section on the GitHub release page. Changes that are merged but not yet released go under **Unreleased**.
 
-## Unreleased
+## AxeForge v1.6.2
+
+### Fixes
+- **OLED idle dimming (`scrdim`).** 128×32 OLED boards now honor *Idle screen dim* (`screen_dim_pct`): dimming contrast when set above 0, or powering off when 0, waking on boot button press, alerts, or quiet-hours transitions.
+- **EMC2101 fan RPM & stability fixes.** Fixed 2-byte EMC2101 tach RPM reading (`TACH_MSB`/`TACH_LSB`), `counter_task` stall underflow, and race conditions across the Stratum proxy, HTTP server, Swarm, tuner, and UI.
+
+## AxeForge v1.6.1
+
+### Tuning & Fixes
+- **Fan headroom before thermal wall.** The auto-tuner now waits until fans have no headroom left (`fan_pct >= 90%`) before treating chip or VR temperature as a thermal wall, and fan boost/PI respects custom thermal ceilings.
+- Fixed LAN Stratum proxy leaks/overflows, persistent HTTP `Session` desync, tuner sweep races, header overflow, and UI seams.
+
+## AxeForge v1.6.0
+
+### New
+- **Live SSE stream (`/api/events`).** Server-Sent Events stream for live telemetry and logs without polling.
+- **Scoped read-only Bearer API token.** Optional `apiToken` for read-only access to `/api/status`, `/api/metrics`, `/api/swarm`, `/api/stats`, `/api/history`, and `/api/logs`.
+- **Per-chip V/F Pareto sweep (`/api/tuner/sweep`, `/api/tuner/profile`).** Automated voltage/frequency curve sweep stored to NVS.
+- **Fleet power & thermal budgeting.** Share a fleet-wide watt cap (`fleetw`) and thermal ceiling (`fleetc`) across AxeForge Swarm peers, plus fleet-wide Swarm actions (`identify`, `eco`/`balanced`/`max` presets, `quiet_on`/`quiet_off`, `restart`, `update`, `sync`, bulk OTA).
+- **LAN Stratum V1 mini-proxy.** Optional Stratum V1 multiplexer on port `3334` (`sproxy`) sharing the active upstream pool with up to 4 LAN miners.
+- **Mempool alerts, `/api/solar/test`, and telemetry.** Discord/Telegram alerts for low mempool fees (`mpfee`) and tracked pool blocks (`mppool`), live `/api/solar/test` endpoint, header throttle badge, and `throttle_pct`/`solar_export` in MQTT & `/api/metrics`.
+- **Night-clock dim mode (`scrdim`), fan bearing baseline, and PMBus fault black-box.**
+
+### Optimisations
+- Hardware SHA-256 midstate, mempool HTTP keep-alive session, shared mDNS, persistent Swarm `http::Session`, `/api/pools/test`, dynamic ASIC difficulty scaling, and proactive thermal-aware per-chip clock balancing.
+
+## AxeForge v1.5.1
 
 ### New
 - **Quiet hours.** Pick a window (say 22:00 to 07:00) and the miner runs at a lower clock with the fans capped, for one in a bedroom or living room. Tuning → Quiet hours: the clock as a share of normal (50-100 %, the voltage stays so it stays stable) and the most the fans may run. The tuner pauses for the night and keeps its point, so the morning starts where it left off. Near a temperature limit the fans still go to full speed. Uses the time zone of your weather city. The screen dims too (to 10 % by default, or off), and a button press still lights it.

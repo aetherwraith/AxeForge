@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AxeForge miner API
-  version: 1.5.0
+  version: 1.6.2
   description: |
     The HTTP API every AxeForge miner serves at `http://<miner-ip>/api/...`. The web UI uses
     exactly these calls.
@@ -13,7 +13,9 @@ info:
       or `Sec-Fetch-Site`, they have to point at the miner itself.
     - With two-factor login on, every non-GET request (except `/api/otp`) also needs
       `X-AxeForge-Session: <token>` from `POST /api/otp`. Without it the answer is 401 with
-      `{"login":true}`.
+      `{"login":true}`. A scoped read-only Bearer token (`Authorization: Bearer <apiToken>`)
+      can also access `/api/status`, `/api/metrics`, `/api/swarm`, `/api/stats`, `/api/history`,
+      and `/api/logs` without a session cookie.
     - Every change is logged with the caller's address (see `/api/logs`).
 
     Example: `curl -X POST -H 'X-AxeForge: 1' --data-binary @axeforge-nerdaxe.bin http://192.168.1.50/api/ota`
@@ -34,6 +36,10 @@ components:
       in: header
       name: X-AxeForge-Session
       description: Only while two-factor login is on.
+    bearer:
+      type: http
+      scheme: bearer
+      description: Optional read-only API token (`apiToken`) for status/metrics/logs GET endpoints.
   schemas:
     Settings:
       type: object
@@ -67,7 +73,7 @@ components:
         fmode1: {type: integer, description: fan 2 mode}
         fman0: {type: integer, description: 'fan 1 manual speed, %'}
         fman1: {type: integer, description: 'fan 2 manual speed, %'}
-        theme: {type: integer, description: '0 Forge, 1 Paper, 2 Ember, 3 Spatial; reboots'}
+        theme: {type: integer, description: '0 Forge, 1 Paper, 2 Ember, 3 DTV; reboots'}
         autoTheme: {type: boolean, description: automatically use Paper 07:00-19:00 and dark theme at night}
         tiles: {type: integer, description: 'dashboard cards: 0 bars, 1 gauges'}
         bright: {type: integer, description: 'screen brightness, %'}
@@ -713,6 +719,17 @@ paths:
       summary: Start a new auto-tune search
       responses:
         '200': {$ref: '#/components/responses/Text'}
+  /api/tuner/profile:
+    get:
+      summary: Persistent per-chip V/F Pareto sweep profile
+      security: []
+      responses:
+        '200': {description: Profile points, content: {application/json: {schema: {type: object}}}}
+  /api/tuner/sweep:
+    post:
+      summary: Start an automated V/F curve sweep
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
   /api/metrics:
     get:
       summary: Prometheus text format (hashrate, power, temperatures, fans, chips, pools)
@@ -847,6 +864,21 @@ paths:
       summary: Test TCP/TLS connectivity to a pool host and port
       responses:
         '200': {$ref: '#/components/responses/Text'}
+  /api/solar/test:
+    post:
+      summary: Test a solar surplus JSON URL and dotted path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                solarurl: {type: string}
+                solarpath: {type: string}
+                solarinv: {type: boolean}
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
   /api/swarm:
     get:
       summary: This miner and the others it knows on the network
@@ -886,7 +918,7 @@ paths:
                         rejected: {type: integer}
                         ago: {type: integer, description: 'seconds since it last answered; 0 while online, -1 if not seen since this miner booted'}
     post:
-      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true}, {"sync":"pools"|"display"|"all"}, {"ota_release":true}, or {"action":"restart|update|quiet_on|quiet_off"}'
+      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true}, {"sync":"pools"|"display"|"all"}, {"ota_release":true}, or {"action":"restart|update|quiet_on|quiet_off|identify|preset_eco|preset_bal|preset_max"}'
       responses:
         '200': {$ref: '#/components/responses/Text'}
   /api/swarm/ota:
