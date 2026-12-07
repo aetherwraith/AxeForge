@@ -5,12 +5,12 @@
 **Open firmware for Bitaxe and NerdQAxe miners.**
 An auto-tuner, up to four pools, Stratum V2, and a screen and web UI you can make your own.
 
-[![Release](https://img.shields.io/github/v/release/IsSasoriDev/AxeForge?display_name=tag&color=ff8000)](https://github.com/IsSasoriDev/AxeForge/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/IsSasoriDev/AxeForge/total?color=ff8000&label=downloads)](https://github.com/IsSasoriDev/AxeForge/releases)
+[![Release](https://img.shields.io/github/v/release/IsSasoriDev/AxeForge?display_name=tag&color=ff8000)](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/IsSasoriDev/AxeForge/total?color=ff8000&label=downloads)](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases)
 [![Build](https://github.com/IsSasoriDev/AxeForge/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/IsSasoriDev/AxeForge/actions/workflows/build.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/IsSasoriDev/AxeForge)](LICENSE)
 
-**[Install from your browser](https://issasoridev.github.io/AxeForge/)** &nbsp;·&nbsp; [Releases](https://github.com/IsSasoriDev/AxeForge/releases) &nbsp;·&nbsp; [Supported boards](#supported-boards) &nbsp;·&nbsp; [AxeMobile app](https://github.com/IsSasoriDev/AxeMobile)
+**[Install from your browser](https://issasoridev.github.io/AxeForge/)** &nbsp;·&nbsp; [Releases](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases) &nbsp;·&nbsp; [Supported boards](#supported-boards) &nbsp;·&nbsp; [AxeMobile app](https://anvil.hitech-gsm.ro/eduionita/AxeMobile)
 
 </div>
 
@@ -239,7 +239,7 @@ Later updates don't need USB: upload your board's file under **System → Firmwa
 
 ### Flashing without the web flasher
 
-If the web flasher is down (or you'd rather not use a browser), flash over USB with Espressif's `esptool`. Download your board's files from the [Releases](https://github.com/IsSasoriDev/AxeForge/releases) page first. Update files are listed one per board; the full images are all in `axeforge-factory-images.zip` (since 1.5.0), and `SHA256SUMS.txt` covers both:
+If the web flasher is down (or you'd rather not use a browser), flash over USB with Espressif's `esptool`. Download your board's files from the [Releases](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases) page first. Update files are listed one per board; the full images are all in `axeforge-factory-images.zip` (since 1.5.0), and `SHA256SUMS.txt` covers both:
 
 | Board | Update file | Full image |
 |---|---|---|

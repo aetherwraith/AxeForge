@@ -4,20 +4,9 @@ Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workfl
 
 ## Unreleased
 
-### New
-- **Quiet hours.** Pick a window (say 22:00 to 07:00) and the miner runs at a lower clock with the fans capped, for one in a bedroom or living room. Tuning → Quiet hours: the clock as a share of normal (50-100 %, the voltage stays so it stays stable) and the most the fans may run. The tuner pauses for the night and keeps its point, so the morning starts where it left off. Near a temperature limit the fans still go to full speed. Uses the time zone of your weather city. The screen dims too (to 10 % by default, or off), and a button press still lights it.
-- **History that survives restarts.** System → History lists the last 24 things that happened to the miner: how each boot came about (power-on, brownout, crash, hang, restart and who asked for it), start-up failures, power cuts and what caused them, recoveries, watchdog restarts, pool reconnects, price pauses and update rollbacks, with the date and time. "It was off this morning" now has an answer without a serial cable. Also at `/api/incidents`.
-- **Solar surplus.** Point the miner at what your house sends to the grid (any URL that returns JSON: Home Assistant, a Shelly EM, an inverter) and it mines on the spare power: full power with enough to spare, a reduced clock or chips off with less, as you set. Read every 30 s, switched at most every 5 minutes, and a feed that stops answering means normal mining. Tuning → Solar surplus.
-- **Heater mode.** For a miner that heats a room: full power when it's cold outside, a reduced clock when it's warm, a smooth step in between, from the weather you already have. Tuning → Heater mode.
-- Quiet hours, solar and heater work the same way: the lowest clock any of them asks for wins, the voltage stays (so it stays stable), and the tuner pauses and keeps its point.
-- **Home Assistant over MQTT.** Set a broker and the miner shows up in Home Assistant by itself (discovery): hashrate, power, chip and regulator temperature, fan, efficiency, clock, input voltage, shares, best share, uptime and status, plus switches for quiet hours and heater mode and a restart button. System → Home Assistant.
-- **Power supply graph.** System → Power supply: the input voltage under load over 24 hours (average and the lowest second of every 5 minutes). Each dip under 90 % of 12 V, and a supply that turns weak, goes into the History.
-- **Chip health.** Each chip's error rate, hour by hour, against its own normal (learned over its first two days). A chip that makes three times its usual errors over a day gets a notification and a History entry, before it fails. System → Chip health.
-- **Hashrate drop alert.** Under 80 % of what the chips should do for 15 minutes (not while tuning): a notification and a History entry, once, until it's back.
-- **Swarm control.** The Swarm page can switch quiet hours on or off, update or restart every AxeForge miner in the list at once, and shows what each one answered.
-- **Pool auto-pick.** In failover mode, "Pick the fastest pool" mines on the connected pool that hears about new blocks first, measured on every pool. It needs 3 blocks on each and moves at most once an hour, only for a 300 ms gain.
-- **Three new screen pages**, on both screens and in every theme (switch them on under Screen → Pages): History, the bitcoin price with its 24 h line, what a block and a sat are worth in your currency, and a solo lottery ticket with your odds today and this year and how close your best share came. A new best share fills the screen with confetti for a few seconds.
-- **Daily report.** Switch on "Daily report" in the notification events and pick an hour: once a day Discord or Telegram gets the last 24 hours in one message: average hashrate, shares, best share, energy (and cost, with your electricity price set), the hottest chip, and how many entries the History got. Off by default.
+Nothing yet.
+
+## AxeForge v1.6.0
 
 ### New
 - **Signed updates.** Every release file now comes with a signature (`axeforge.bin.sig`). The miner checks it against the AxeForge key built into the firmware before it switches to the new version, and refuses a file that isn't signed or was changed. Uploading a file by hand on the System page still works as before.
@@ -33,6 +22,31 @@ Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workfl
 - **Support file.** *System → Live logs → Support file* downloads one text file with the firmware, board, status, settings, pools (without user names or passwords), history, chip health and the recent log, for a bug report.
 - **Block found page.** A found block now fills the screen until you tap it (or for 10 minutes), with its height, gets a History entry, and the web page shows it full screen too, also when you open it later.
 - **Languages.** The web page can be German, Romanian, Spanish or French (*Display → Screen settings → Language*). Headings, menus and buttons are translated; longer help texts and the miner's own screen stay in English for now.
+
+### Fixes
+- **Bitfortun BS-1 gets the NerdQaxe++ limits:** up to 750 MHz and 1300 mV, with the same overclock headroom.
+- **Auto-tune keeps the running voltage.** A new search used to start from the stock voltage, so a miner that needs more (one NerdQaxe++ needs 1200 mV at 600 MHz) stopped right away. It now starts at the voltage the miner is running at.
+- **Fault retry never comes back above the point that failed.** After an emergency cut the retry stays below the clock that failed and keeps the higher of the voltages, and the tuner waits until the fault is over.
+- A per-chip hashrate reading that is physically impossible is ignored instead of shown.
+- A smart plug that doesn't answer is asked once a minute instead of every 10 seconds, so it no longer fills the log.
+- Powering the chips back up after a pause waits longer between retries, so all chips are found more often.
+
+## AxeForge v1.5.1
+
+### New
+- **Quiet hours.** Pick a window (say 22:00 to 07:00) and the miner runs at a lower clock with the fans capped, for one in a bedroom or living room. Tuning → Quiet hours: the clock as a share of normal (50-100 %, the voltage stays so it stays stable) and the most the fans may run. The tuner pauses for the night and keeps its point, so the morning starts where it left off. Near a temperature limit the fans still go to full speed. Uses the time zone of your weather city. The screen dims too (to 10 % by default, or off), and a button press still lights it.
+- **History that survives restarts.** System → History lists the last 24 things that happened to the miner: how each boot came about (power-on, brownout, crash, hang, restart and who asked for it), start-up failures, power cuts and what caused them, recoveries, watchdog restarts, pool reconnects, price pauses and update rollbacks, with the date and time. "It was off this morning" now has an answer without a serial cable. Also at `/api/incidents`.
+- **Solar surplus.** Point the miner at what your house sends to the grid (any URL that returns JSON: Home Assistant, a Shelly EM, an inverter) and it mines on the spare power: full power with enough to spare, a reduced clock or chips off with less, as you set. Read every 30 s, switched at most every 5 minutes, and a feed that stops answering means normal mining. Tuning → Solar surplus.
+- **Heater mode.** For a miner that heats a room: full power when it's cold outside, a reduced clock when it's warm, a smooth step in between, from the weather you already have. Tuning → Heater mode.
+- Quiet hours, solar and heater work the same way: the lowest clock any of them asks for wins, the voltage stays (so it stays stable), and the tuner pauses and keeps its point.
+- **Home Assistant over MQTT.** Set a broker and the miner shows up in Home Assistant by itself (discovery): hashrate, power, chip and regulator temperature, fan, efficiency, clock, input voltage, shares, best share, uptime and status, plus switches for quiet hours and heater mode and a restart button. System → Home Assistant.
+- **Power supply graph.** System → Power supply: the input voltage under load over 24 hours (average and the lowest second of every 5 minutes). Each dip under 90 % of 12 V, and a supply that turns weak, goes into the History.
+- **Chip health.** Each chip's error rate, hour by hour, against its own normal (learned over its first two days). A chip that makes three times its usual errors over a day gets a notification and a History entry, before it fails. System → Chip health.
+- **Hashrate drop alert.** Under 80 % of what the chips should do for 15 minutes (not while tuning): a notification and a History entry, once, until it's back.
+- **Swarm control.** The Swarm page can switch quiet hours on or off, update or restart every AxeForge miner in the list at once, and shows what each one answered.
+- **Pool auto-pick.** In failover mode, "Pick the fastest pool" mines on the connected pool that hears about new blocks first, measured on every pool. It needs 3 blocks on each and moves at most once an hour, only for a 300 ms gain.
+- **Three new screen pages**, on both screens and in every theme (switch them on under Screen → Pages): History, the bitcoin price with its 24 h line, what a block and a sat are worth in your currency, and a solo lottery ticket with your odds today and this year and how close your best share came. A new best share fills the screen with confetti for a few seconds.
+- **Daily report.** Switch on "Daily report" in the notification events and pick an hour: once a day Discord or Telegram gets the last 24 hours in one message: average hashrate, shares, best share, energy (and cost, with your electricity price set), the hottest chip, and how many entries the History got. Off by default.
 
 ### Fixes
 - **Bitaxe GT: overclock envelope (#95).** A GT ran 789 MHz at 1230 mV for 72 hours at 54 W, with the chips at 46 C, and stopped at the 800 MHz clock limit, not heat. With Overclock unlocked the GT now goes up to 875 MHz, 1350 mV and 66 W; the power cut-off stays at 69 W.
