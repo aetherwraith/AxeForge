@@ -15,4 +15,6 @@ void flush();                  // the monitor task: writes a changed list to fla
 // online ("restart", "update", "quiet_on", "quiet_off"), in the background.
 // False if the action is unknown or one is already running.
 bool request_action(const char *action);
+// Posts this JSON (copied) to /api/settings on every online AxeForge miner.
+bool request_copy(const char *settings_json);
 }

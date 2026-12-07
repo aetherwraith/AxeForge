@@ -36,6 +36,8 @@
 #include "net/otp.h"
 #include "net/price.h"
 #include "net/solar.h"
+#include "net/plug.h"
+#include "core/voltfloor.h"
 #include "net/mqtt.h"
 #include "mining/miner.h"
 #include "net/captive.h"
@@ -150,6 +152,7 @@ extern "C" void app_main(void)
     stats::load();
     dust::load();
     health::load();
+    voltfloor::load();
     energy::load();
     otp::load();
     asic::set_vr_freq(cfg.vr_hz, false);  // used by the chip init below
@@ -180,6 +183,7 @@ extern "C" void app_main(void)
     mempool::start();
     price::start();
     solar::start();
+    plug::start();
     mqtt::start();
     fwupdate::start();
 

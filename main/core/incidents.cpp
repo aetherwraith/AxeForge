@@ -41,7 +41,7 @@ static uint32_t s_added = 0;  // changed under the lock
 
 static const char *kind_name(uint8_t k)
 {
-    static const char *names[] = {"boot", "fault", "watchdog", "pool", "pause", "update"};
+    static const char *names[] = {"boot", "fault", "watchdog", "pool", "pause", "update", "block"};
     return k < sizeof(names) / sizeof(names[0]) ? names[k] : "other";
 }
 

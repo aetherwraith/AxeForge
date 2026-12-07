@@ -1,6 +1,7 @@
 #include "throttle.h"
 
 #include "core/quiet.h"
+#include "core/sched.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/solar.h"
@@ -36,6 +37,8 @@ uint8_t pct()
     if (s < best) best = s, why = "Solar";
     const uint8_t h = heater_pct();
     if (h < best) best = h, why = "Heater";
+    const uint8_t w = sched::clock_pct();
+    if (w < best) best = w, why = "Schedule";
     s_why = why;
     return best;
 }

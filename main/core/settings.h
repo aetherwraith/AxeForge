@@ -145,6 +145,32 @@ struct Settings {
     char mqtt_user[40] = "";
     char mqtt_pass[64] = "";
     char mqtt_prefix[24] = "homeassistant";
+
+    // where self-updates come from: a repo address that serves
+    // <url>/releases/latest; empty = AxeForge's own site, then GitHub
+    char update_url[112] = "";
+
+    // a smart plug measuring the miner at the wall
+    bool plug_on = false;
+    uint8_t plug_type = 0;         // 0 Shelly (Gen2+), 1 Shelly Gen1, 2 Tasmota, 3 any URL + JSON path
+    char plug_host[96] = "";       // IP/hostname, or the full URL for type 3
+    char plug_path[40] = "";       // type 3: dotted path to the watts
+
+    // weekly schedule: one letter per hour, Monday 00:00 first (7 x 24):
+    // 'n' normal, 'e' eco (sched_eco_pct of the clock), 'o' chips off
+    bool sched_on = false;
+    char sched[169] = "";
+    uint8_t sched_eco_pct = 70;
+
+    // fan curve (fan_mode 2): up to 4 points of hottest-chip C -> duty %
+    char fan_curve[48] = "45:30,55:45,65:75,72:100";
+
+    char lang[4] = "en";           // web page language: en, de, ro, es, fr
+
+    // failover: also leave a pool that rejects too many shares or answers slowly
+    bool pool_smart = false;
+    uint8_t pool_rej_pct = 10;     // rejected shares over the last 50, in percent
+    uint16_t pool_slow_ms = 3000;  // average share answer time
 };
 
 // notify_events bits

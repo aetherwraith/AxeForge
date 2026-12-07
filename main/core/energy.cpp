@@ -10,6 +10,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "mining/work.h"
+#include "net/plug.h"
 #include "net/price.h"
 #include "net/weather.h"
 
@@ -27,11 +28,21 @@ static struct Totals {
 } s_tot;
 #define MAGIC 0x454E5247
 
+// this week (Monday first) and this calendar month, kept apart from the totals
+// above so a 1.5 miner's saved totals still load
+static struct Periods {
+    uint32_t magic;
+    double kwh_week, cost_week, kwh_month, cost_month;
+    int32_t week, month;  // year * 100 + week / month
+} s_per;
+#define PMAGIC 0x454E5750
+
 static void save()
 {
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_blob(h, "tot", &s_tot, sizeof(s_tot));
+    nvs_set_blob(h, "per", &s_per, sizeof(s_per));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -63,6 +74,11 @@ void load()
     bool ok = false;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
         ok = nvs_get_blob(h, "tot", &s_tot, &n) == ESP_OK && n == sizeof(s_tot) && s_tot.magic == MAGIC;
+        size_t pn = sizeof(s_per);
+        if (nvs_get_blob(h, "per", &s_per, &pn) != ESP_OK || pn != sizeof(s_per) || s_per.magic != PMAGIC) {
+            memset(&s_per, 0, sizeof(s_per));
+            s_per.magic = PMAGIC;
+        }
         nvs_close(h);
     }
     if (!ok) {
@@ -82,16 +98,28 @@ void tick()
             s_tot.kwh_today = s_tot.cost_today = 0;
         }
         if (!s_tot.since) s_tot.since = (uint32_t) time(NULL);
+        // ISO-ish week: Monday first, counted from the first Monday of the year
+        const int32_t week = (tm.tm_year + 1900) * 100 + (tm.tm_yday + 7 - (tm.tm_wday + 6) % 7) / 7;
+        const int32_t month = (tm.tm_year + 1900) * 100 + tm.tm_mon + 1;
+        if (week != s_per.week) s_per.week = week, s_per.kwh_week = s_per.cost_week = 0;
+        if (month != s_per.month) s_per.month = month, s_per.kwh_month = s_per.cost_month = 0;
     }
-    if (board::is_powered() && g_state.pin > 0) {
-        double kwh = g_state.pin / 3600.0 / 1000.0;
+    // a plug at the wall measures the power supply too: when there is one, it counts
+    const float wall = plug::watts();
+    const float w = !isnan(wall) ? wall : board::is_powered() ? g_state.pin : 0;
+    if (w > 0) {
+        double kwh = w / 3600.0 / 1000.0;
         const char *src;
         double p = price_per_kwh(&src);
         s_tot.kwh_total += kwh;
         s_tot.kwh_today += kwh;
+        s_per.kwh_week += kwh;
+        s_per.kwh_month += kwh;
         if (!isnan(p)) {
             s_tot.cost_total += kwh * p;
             s_tot.cost_today += kwh * p;
+            s_per.cost_week += kwh * p;
+            s_per.cost_month += kwh * p;
         }
     }
     if (++since_save >= SAVE_EVERY_S) {
@@ -105,6 +133,8 @@ void reset_totals()
     memset(&s_tot, 0, sizeof(s_tot));
     s_tot.magic = MAGIC;
     s_tot.since = (uint32_t) time(NULL);
+    memset(&s_per, 0, sizeof(s_per));
+    s_per.magic = PMAGIC;
     save();
     ESP_LOGI(TAG, "energy totals reset");
 }
@@ -122,8 +152,14 @@ cJSON *json()
     cJSON_AddNumberToObject(r, "kwhTotal", round(s_tot.kwh_total * 1000) / 1000);
     cJSON_AddNumberToObject(r, "costToday", round(s_tot.cost_today * 100) / 100);
     cJSON_AddNumberToObject(r, "costTotal", round(s_tot.cost_total * 100) / 100);
+    cJSON_AddNumberToObject(r, "kwhWeek", round(s_per.kwh_week * 1000) / 1000);
+    cJSON_AddNumberToObject(r, "costWeek", round(s_per.cost_week * 100) / 100);
+    cJSON_AddNumberToObject(r, "kwhMonth", round(s_per.kwh_month * 1000) / 1000);
+    cJSON_AddNumberToObject(r, "costMonth", round(s_per.cost_month * 100) / 100);
     cJSON_AddNumberToObject(r, "since", s_tot.since);
-    double w = board::is_powered() ? g_state.pin : 0;
+    const float wall = plug::watts();
+    cJSON_AddStringToObject(r, "measuredAt", isnan(wall) ? "miner" : "wall");
+    double w = !isnan(wall) ? wall : board::is_powered() ? g_state.pin : 0;
     if (!isnan(p)) cJSON_AddNumberToObject(r, "costPerDay", round(w * 24 / 1000 * p * 100) / 100);
 
     // block odds at the current hashrate against the network difficulty

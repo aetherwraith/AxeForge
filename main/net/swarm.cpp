@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -70,7 +71,10 @@ static const Action ACTIONS[] = {
     {"update", "/api/update", "", "updating"},
     {"quiet_on", "/api/settings", "{\"quieton\":true}", "quiet hours on"},
     {"quiet_off", "/api/settings", "{\"quieton\":false}", "quiet hours off"},
+    {"copy", "/api/settings", nullptr, "settings copied"},  // body from request_copy
+
 };
+static char *s_copy_body;  // PSRAM, set by request_copy
 static TaskHandle_t s_task;
 
 namespace {
@@ -381,7 +385,7 @@ static void run_action(const Action &a)
     for (int i = 0; i < n; i++) {
         char url[64];
         snprintf(url, sizeof(url), "http://%s%s", t[i].ip, a.path);
-        const int st = http::post_axeforge(url, a.body);
+        const int st = http::post_axeforge(url, a.body ? a.body : s_copy_body ? s_copy_body : "");
         const char *what = st == 200 ? a.done : st == 401 || st == 403 ? "needs its login" : st == 400 ? "nothing to do"
                                                                          : st < 0 ? "no answer" : "refused";
         if (st == 200) ok++;
@@ -526,9 +530,29 @@ void flush()
     write_list();
 }
 
+bool request_copy(const char *json)
+{
+    if (s_action || s_acting || !json) return false;
+    const size_t n = strlen(json) + 1;
+    char *b = (char *) heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (!b) return false;
+    memcpy(b, json, n);
+    free(s_copy_body);
+    s_copy_body = b;
+    for (int i = 0; i < (int) (sizeof(ACTIONS) / sizeof(ACTIONS[0])); i++)
+        if (!ACTIONS[i].body) {
+            s_action_result[0] = 0;
+            s_action = i + 1;
+            if (s_task) xTaskNotifyGive(s_task);
+            return true;
+        }
+    return false;
+}
+
 bool request_action(const char *action)
 {
     if (s_action || s_acting) return false;
+    if (!strcmp(action, "copy")) return false;  // needs its body: request_copy
     for (int i = 0; i < (int) (sizeof(ACTIONS) / sizeof(ACTIONS[0])); i++)
         if (!strcmp(action, ACTIONS[i].name)) {
             s_action_result[0] = 0;

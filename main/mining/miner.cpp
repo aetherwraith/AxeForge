@@ -163,6 +163,41 @@ static int auto_pick(const bool *ok)
     return choice;
 }
 
+// Smarter failover: a pool that rejects too many of the last 50 shares, or
+// takes too long to answer them, is skipped for SMART_HOLD_S while another
+// healthy pool is there. Its numbers start over when it gets work again.
+#define SMART_MIN_ANSWERS 20
+#define SMART_MIN_TIMED 10
+#define SMART_HOLD_S 1800
+static void smart_avoid(const Settings &cfg, bool *ok)
+{
+    const uint32_t now = g_state.uptime_s;
+    bool other = false;
+    for (int i = 0; i < AF_MAX_POOLS; i++) {
+        PoolState &ps = g_state.pools[i];
+        if (!ok[i] || ps.avoid_until_s > now) continue;
+        const char *why = nullptr;
+        char what[48];
+        if (ps.q_n >= SMART_MIN_ANSWERS && ps.q_rej_pct > cfg.pool_rej_pct) {
+            snprintf(what, sizeof(what), "%u%% of its last %u shares rejected", ps.q_rej_pct, ps.q_n);
+            why = what;
+        } else if (ps.answer_n >= SMART_MIN_TIMED && ps.answer_ms > cfg.pool_slow_ms) {
+            snprintf(what, sizeof(what), "answers shares in %lu ms", (unsigned long) ps.answer_ms);
+            why = what;
+        }
+        if (!why) continue;
+        ps.avoid_until_s = now + SMART_HOLD_S;
+        ps.q_reset = true;
+        ESP_LOGW(TAG, "smart switch: pool %d %s, skipping it for 30 min", i + 1, why);
+        incidents::add(incidents::Pool, "Pool %d skipped for 30 min: %s", i + 1, why);
+    }
+    for (int i = 0; i < AF_MAX_POOLS; i++)
+        if (ok[i] && g_state.pools[i].avoid_until_s <= now) other = true;
+    if (!other) return;  // every healthy pool is in trouble: keep mining anyway
+    for (int i = 0; i < AF_MAX_POOLS; i++)
+        if (g_state.pools[i].avoid_until_s > now) ok[i] = false;
+}
+
 // Weighted round robin (split) or first-healthy (failover).
 static int pick_pool(PoolSlot *slots)
 {
@@ -176,6 +211,7 @@ static int pick_pool(PoolSlot *slots)
         if (ok[i]) total += cfg.pools[i].weight;
     }
     if (cfg.pool_mode == PoolMode::Failover) {
+        if (cfg.pool_smart) smart_avoid(cfg, ok);
         if (cfg.pool_auto) {
             int a = auto_pick(ok);
             if (a >= 0) return a;
@@ -427,7 +463,10 @@ static void result_task(void *)
                 ESP_LOGD(TAG, "share pool %d chip %d diff %.0f", w.pool + 1, r.chip, diff);
             pools::submit(w.pool, w, r.nonce, version, r.chip);
             if (diff >= work::nbits_to_difficulty(w.nbits)) {
+                g_state.last_block_height = g_state.block_height;
                 g_state.blocks_found++;
+                incidents::add(incidents::Block, "Block found at height %lu, difficulty %.0f, pool %d",
+                               (unsigned long) g_state.block_height, diff, w.pool + 1);
                 ESP_LOGW(TAG, "!!! BLOCK FOUND !!! diff %.0f on pool %d", diff, w.pool);
                 notify::post(NOTIFY_BLOCK, "BLOCK FOUND at height %lu, difficulty %.0f, pool %d",
                              (unsigned long) g_state.block_height, diff, w.pool + 1);

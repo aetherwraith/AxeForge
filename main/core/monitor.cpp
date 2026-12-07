@@ -12,12 +12,15 @@
 #include "core/board_config.h"
 #include "core/dust.h"
 #include "core/energy.h"
+#include "core/fancurve.h"
 #include "core/incidents.h"
 #include "core/ota_guard.h"
 #include "core/psu.h"
 #include "core/quiet.h"
 #include "core/health.h"
 #include "core/report.h"
+#include "core/sched.h"
+#include "core/voltfloor.h"
 #include "core/settings.h"
 #include "core/tuner.h"
 #include "core/state.h"
@@ -248,6 +251,14 @@ static void monitor_task(void *)
             // lost sensors and the last few degrees before a ceiling always mean 100 %
             for (int i = 0; i < 2; i++)
                 if (cfg.fan_mode[i] == 1) duty[i] = sensors_ok ? cfg.fan_manual[i] : 100;
+            // a curve follows the hottest chip; the VR header keeps its own loop's
+            // duty when that asks for more
+            for (int i = 0; i < 2; i++) {
+                if (cfg.fan_mode[i] != 2) continue;
+                float c = sensors_ok && g_state.temp_ok ? fancurve::duty(cfg.fan_curve, g_state.chip_temp_max) : 100;
+                if (isnan(c)) continue;  // unreadable curve: the temperature loop stays
+                duty[i] = i == 1 && v > c ? v : c;
+            }
             // quiet hours cap the fans; the boosts below still win near a ceiling
             if (g_state.quiet)
                 for (int i = 0; i < 2; i++)
@@ -268,6 +279,10 @@ static void monitor_task(void *)
             if (g_state.chip_stall) {
                 // 1-based, like the ASIC numbers on the screen and in the web UI
                 snprintf(why, sizeof(why), "ASIC %d stopped hashing", g_state.chip_stall);
+                // the point it stopped at becomes this miner's voltage floor, and the
+                // chip's stops are counted for the weak-chip warning
+                voltfloor::note_failure(board::freq_mhz(), board::core_mv());
+                health::chip_stopped(g_state.chip_stall - 1, board::freq_mhz(), board::core_mv());
                 g_state.chip_stall = 0;
                 emergency(SysStatus::Fault, why);
                 continue;
@@ -365,13 +380,16 @@ static void monitor_task(void *)
                     continue;
                 }
             }
-            if ((price::want_pause() || purifier::want_off() || solar::want_pause()) && g_state.status != SysStatus::Overheat &&
+            if ((price::want_pause() || purifier::want_off() || solar::want_pause() || sched::want_pause()) && g_state.status != SysStatus::Overheat &&
                 g_state.status != SysStatus::Fault) {
                 if (purifier::want_off()) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
                 else if (price::want_pause()) ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
-                else ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
+                else if (solar::want_pause()) ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
+                else ESP_LOGW(TAG, "weekly schedule: chips off this hour");
                 if (!solar::want_pause() || price::want_pause() || purifier::want_off())  // solar logs its own
-                    incidents::add(incidents::Pause, "%s", purifier::want_off() ? "Chips off: purifier switched off" : "Chips off: electricity price above the limit");
+                    incidents::add(incidents::Pause, "%s", purifier::want_off()   ? "Chips off: purifier switched off"
+                                                           : price::want_pause() ? "Chips off: electricity price above the limit"
+                                                                                 : "Chips off: weekly schedule");
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
@@ -396,10 +414,10 @@ static void monitor_task(void *)
             g_state.status = wifi::in_setup_mode() ? SysStatus::SetupAP : SysStatus::Paused;
             if (resume_wait > 0) {
                 resume_wait--;
-            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause()) {
+            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause() && !sched::want_pause()) {
                 uint16_t f = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.autotune && cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
-                ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "electricity price back under the limit", f);
+                ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "pause over (price, solar or schedule)", f);
                 board::Error e = board::power_up(f, mv);
                 snprintf(g_state.fault, sizeof(g_state.fault), "%s", e == board::Error::None ? "" : board::error_text(e));
                 if (e == board::Error::None) {

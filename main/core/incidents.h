@@ -12,7 +12,7 @@
 // touch flash.
 namespace incidents {
 
-enum Kind : uint8_t { Boot = 0, Fault, Watchdog, Pool, Pause, Update };
+enum Kind : uint8_t { Boot = 0, Fault, Watchdog, Pool, Pause, Update, Block };
 
 void load(const char *reset_reason, const char *restart_note);  // at boot, after nvs_flash_init
 void add(Kind k, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

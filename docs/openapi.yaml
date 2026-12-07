@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AxeForge miner API
-  version: 1.5.0
+  version: 1.6.0
   description: |
     The HTTP API every AxeForge miner serves at `http://<miner-ip>/api/...`. The web UI uses
     exactly these calls.
@@ -52,8 +52,9 @@ components:
         autoupdate: {type: boolean, description: 'install a newer GitHub release by itself (checked every 6 h); off: the web UI offers it'}
         fantgt: {type: number, description: target chip temperature for the automatic fan, °C}
         fanmin: {type: integer, description: 'lowest automatic fan speed, %'}
-        fmode0: {type: integer, description: fan 1 mode}
-        fmode1: {type: integer, description: fan 2 mode}
+        fmode0: {type: integer, description: 'fan 1 mode: 0 auto, 1 manual, 2 curve (fcurve)'}
+        fmode1: {type: integer, description: 'fan 2 mode: 0 auto, 1 manual, 2 curve (fcurve)'}
+        fcurve: {type: string, description: 'fan curve for mode 2: up to 4 points "temp:duty", temperatures rising (20-95 C), duty 10-100 %, e.g. 45:30,55:45,65:75,72:100'}
         fman0: {type: integer, description: 'fan 1 manual speed, %'}
         fman1: {type: integer, description: 'fan 2 manual speed, %'}
         theme: {type: integer, description: '0 Forge, 1 Paper, 2 Ember, 3 Spatial; reboots'}
@@ -107,6 +108,18 @@ components:
         mqtturi: {type: string, description: 'mqtt://host:1883 or mqtts://host:8883'}
         mqttuser: {type: string}
         mqttpre: {type: string, description: 'discovery prefix, default homeassistant'}
+        updurl: {type: string, description: 'site checked first for releases (a GitHub-style /releases page); empty = the AxeForge site, then GitHub. Releases must be signed either way'}
+        plugon: {type: boolean, description: read the power at the wall from a smart plug}
+        plugtype: {type: integer, description: '0 Shelly Gen2+, 1 Shelly Gen1, 2 Tasmota, 3 your own URL with JSON'}
+        plughost: {type: string, description: 'the plug''s IP or host name; for type 3 a full http:// URL'}
+        plugpath: {type: string, description: 'type 3: dotted path to the watts in the JSON'}
+        schedon: {type: boolean, description: weekly schedule}
+        sched: {type: string, description: '168 letters, one per hour from Monday 00:00 local time: n normal, e eco (schedeco), o chips off'}
+        schedeco: {type: integer, description: 'clock in eco hours, % of normal, 30-100'}
+        lang: {type: string, enum: [en, de, ro, es, fr], description: language of the web page}
+        poolsmart: {type: boolean, description: 'failover: skip a pool for 30 min when it rejects or answers too slowly'}
+        poolrej: {type: integer, description: 'rejected share of the last 50 answers above which a pool is skipped, %, 2-50'}
+        poolslow: {type: integer, description: 'average share answer time above which a pool is skipped, ms, 500-20000'}
   responses:
     Text:
       description: A short, human-readable result ("Saved.", "Rebooting...")
@@ -187,6 +200,9 @@ paths:
                         lagBlocks: {type: integer}
                         lagFirst: {type: integer}
                         status: {type: string, description: what the connection is doing, in words}
+                        rejRecentPct: {type: integer, description: 'rejected share of the last 50 answers, %'}
+                        answerMs: {type: integer, description: average time the pool takes to answer a share}
+                        avoidS: {type: integer, description: 'smart switching: seconds this pool is still skipped, 0 = not skipped'}
                   chips:
                     type: array
                     items: {type: object, properties: {ghs: {type: number}, errGhs: {type: number}, temp: {type: number}, ownSensor: {type: boolean, description: the temperature is this chip's own sensor, not the board's}, mhz: {type: integer, description: this chip's clock, the board clock plus its per-chip offset}}}
@@ -272,6 +288,17 @@ paths:
                       pct: {type: integer, description: 'of the normal clock, 100 = not throttled'}
                       why: {type: string, description: 'Quiet hours, Solar or Heater; empty when not throttled'}
                       heater: {type: integer, description: 'heater mode''s share alone, %'}
+                  sched: {type: string, enum: [normal, eco, 'off'], description: what the weekly schedule asks for this hour}
+                  plug:
+                    type: object
+                    description: the smart plug at the wall
+                    properties:
+                      'on': {type: boolean}
+                      type: {type: integer}
+                      watts: {type: number, description: 'W at the wall; left out without a fresh reading (60 s)'}
+                      age: {type: number, description: 'seconds since the last reading, -1 = none'}
+                      error: {type: string}
+                      jth: {type: number, description: 'J/TH at the wall; left out without a reading'}
                   solar:
                     type: object
                     description: solar surplus mode
@@ -344,6 +371,11 @@ paths:
                       kwhTotal: {type: number}
                       costToday: {type: number}
                       costTotal: {type: number}
+                      kwhWeek: {type: number, description: since Monday 00:00 local time}
+                      costWeek: {type: number}
+                      kwhMonth: {type: number, description: since the 1st}
+                      costMonth: {type: number}
+                      measuredAt: {type: string, enum: [wall, miner], description: 'wall when a smart plug gives the power'}
                       since: {type: integer, description: unix time the totals start}
                       costPerDay: {type: number}
                       oddsDay: {type: number, description: chance of a block in a day, 0-1}
@@ -370,6 +402,7 @@ paths:
                       height: {type: integer}
                       networkDiff: {type: number}
                       blocks: {type: integer}
+                      lastBlockHeight: {type: integer, description: 'height of the last block this miner found since boot, 0 = none'}
                       mode: {type: string, enum: [split, failover]}
                   template:
                     type: object
@@ -703,11 +736,11 @@ paths:
                   properties:
                     t: {type: integer, description: 'unix time; 0 if the clock was never set during that boot'}
                     up: {type: integer, description: seconds since that boot}
-                    kind: {type: string, enum: [boot, fault, watchdog, pool, pause, update]}
+                    kind: {type: string, enum: [boot, fault, watchdog, pool, pause, update, block]}
                     text: {type: string}
   /api/health:
     get:
-      summary: Chip health (hourly error rate per chip against its learned normal) and the hashrate drop state
+      summary: 'Chip health: hourly error rate per chip against its learned normal, the hashrate drop state, chip stops this week (stopsWeek, weak at 2) and the learned voltage floors (vfloor: {points[{freq, mv, floor, when}], margin})'
       responses:
         '200': {description: OK}
   /api/health/reset:
@@ -715,6 +748,20 @@ paths:
       summary: Forget each chip's normal and learn it again
       responses:
         '200': {$ref: '#/components/responses/Text'}
+  /api/vfloor/clear:
+    post:
+      summary: Forget the learned voltage floors (clocks where the chips stopped, and the voltage they need from then on)
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
+  /api/support:
+    get:
+      summary: 'A text file for bug reports: firmware, board, status, settings (no secrets), pools without user names or passwords, history, chip health, energy and the recent log'
+      security: []
+      responses:
+        '200':
+          description: axeforge-support.txt
+          content:
+            text/plain: {}
   /api/psu:
     get:
       summary: 'Input voltage under load over 24 h in 5-minute slots: {step, nominal, min[], avg[]} (null where the chips were off)'
@@ -830,6 +877,6 @@ paths:
                         rejected: {type: integer}
                         ago: {type: integer, description: 'seconds since it last answered; 0 while online, -1 if not seen since this miner booted'}
     post:
-      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true} or {"action":"restart|update|quiet_on|quiet_off"} (sent to every online AxeForge miner in the list; answers in actionResult)'
+      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true} , {"action":"restart|update|quiet_on|quiet_off"} or {"copy":["quiet","schedule","fan","energy","tune","pool","notify","display"]} (sent to every online AxeForge miner in the list; answers in actionResult. copy posts those groups of this miner''s settings; clocks, pools, Wi-Fi and secrets are never copied)'
       responses:
         '200': {$ref: '#/components/responses/Text'}

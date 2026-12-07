@@ -86,6 +86,14 @@ struct PoolState {
     uint32_t jobs = 0;
     uint32_t last_share_s = 0;
     uint32_t ping_ms = 0;        // submit -> response latency
+    // smarter failover: the last 50 answers and how long the pool takes to answer
+    uint64_t q_bits = 0;         // 1 = rejected, newest in bit 0
+    uint8_t q_n = 0;             // answers in q_bits (max 50)
+    uint8_t q_rej_pct = 0;       // rejected share of those
+    uint32_t answer_ms = 0;      // average submit -> answer time
+    uint8_t answer_n = 0;        // answers in that average (max 255)
+    volatile bool q_reset = false;  // the miner asks the pool task to start over
+    uint32_t avoid_until_s = 0;  // smart switching: kept off this pool until then
     uint32_t lag_ms = 0;         // how far behind the first pool it gets new blocks (average)
     uint16_t lag_blocks = 0;     // blocks measured
     uint16_t lag_first = 0;      // of those, how many it had first
@@ -223,6 +231,7 @@ struct MinerState {
     uint32_t block_height = 0;
     uint32_t network_nbits = 0;
     uint32_t blocks_found = 0;
+    uint32_t last_block_height = 0;  // height of the block this miner found last (since boot)
 
     // Network
     char ip[16] = "";

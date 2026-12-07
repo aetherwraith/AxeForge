@@ -13,6 +13,7 @@
 #include "core/gates.h"
 #include "core/quiet.h"
 #include "core/throttle.h"
+#include "core/voltfloor.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "mining/miner.h"
@@ -170,7 +171,7 @@ static void clear_offsets()
 static bool apply(uint16_t freq, uint16_t mv)
 {
     freq = board::clamp_freq(held(freq));
-    mv = board::clamp_mv(mv);
+    mv = board::clamp_mv(voltfloor::lift(freq, mv));  // never below what this miner has shown it needs
     g_state.tuner.trial_freq = freq;
     g_state.tuner.trial_mv = mv;
     bool ok = true;

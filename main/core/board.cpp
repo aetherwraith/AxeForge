@@ -20,6 +20,7 @@
 #include "core/settings.h"
 #include "core/gates.h"
 #include "core/state.h"
+#include "core/voltfloor.h"
 #include "hw/i2c_bus.h"
 #include "hw/sensors.h"
 #include "hw/tmp451.h"
@@ -182,14 +183,14 @@ Error power_up(uint16_t freq, uint16_t mv)
         ESP_LOGW(TAG, "%d of %d chips answered: power cycling (try %d of %d)", g_state.chips_detected, AF_NUM_ASICS,
                  i + 1, POWER_UP_TRIES);
         shutdown();
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        vTaskDelay(pdMS_TO_TICKS(2000 * i + 1000));  // longer off each time: 3 s, then 5 s
     }
 }
 
 static Error power_up_once(uint16_t freq, uint16_t mv, bool last_try)
 {
     freq = clamp_freq(freq);
-    mv = clamp_mv(mv);
+    mv = clamp_mv(voltfloor::lift(freq, mv));  // never below what this miner has shown it needs
 
     read_telemetry();
 #if AF_VR_TEMP_FROM_CONTROLLER
