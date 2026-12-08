@@ -15,8 +15,11 @@
 // ------------------------------------------------------------------ History
 static lv_obj_t *x_hist_title, *x_hist_lines[X_HIST_LINES];
 
+static uint32_t x_hist_seen = UINT32_MAX;
+
 static void x_build_history(lv_obj_t *p)
 {
+    x_hist_seen = UINT32_MAX;
     lv_obj_update_layout(p);
     const int w = lv_obj_get_width(p);
     x_hist_title = label(p, XF_MID, C_CYAN, "HISTORY");
@@ -33,9 +36,8 @@ static void x_build_history(lv_obj_t *p)
 static void x_refresh_history()
 {
     static char l[X_HIST_LINES][72];
-    static uint32_t seen = UINT32_MAX;
-    if (incidents::added() == seen && g_state.uptime_s % 30) return;  // redraw on news, else every 30 s
-    seen = incidents::added();
+    if (incidents::added() == x_hist_seen && g_state.uptime_s % 30) return;  // redraw on news, else every 30 s
+    x_hist_seen = incidents::added();
     const int n = incidents::lines(l, X_HIST_LINES);
     for (int i = 0; i < X_HIST_LINES; i++) lv_label_set_text(x_hist_lines[i], i < n ? l[i] : (i == 0 ? "Nothing recorded yet" : ""));
 }

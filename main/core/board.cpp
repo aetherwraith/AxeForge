@@ -399,12 +399,13 @@ void read_telemetry()
     if (!s_powered) return;
     if (s_rev7) {
         // no input-side sensing on rev7: output power stands in for input power
-        g_state.vin = tps546::vin();
+        float vin = tps546::vin();
+        if (!isnan(vin)) g_state.vin = vin;
         float v = tps546::vout();
         if (!isnan(v)) g_state.vout = v;  // a failed read keeps the last value
         float io = tps546::iout();
         if (!isnan(io)) g_state.iout = io;
-        float p = tps546::pout(v, io);
+        float p = tps546::pout(g_state.vout, g_state.iout);
         if (!isnan(p)) g_state.pin = p;
         g_state.iin = g_state.vin > 1 ? g_state.pin / g_state.vin : 0;
         return;

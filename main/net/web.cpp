@@ -660,7 +660,7 @@ static cJSON *settings_json()
     cJSON_AddBoolToObject(r, "blesetup", c.ble_setup);
     cJSON_AddBoolToObject(r, "hasEth", HAS_ETH);
     cJSON_AddBoolToObject(r, "apiTokenSet", c.api_token[0] != 0);
-    cJSON_AddBoolToObject(r, "schedon", c.sched_on);
+    cJSON_AddBoolToObject(r, "nighton", c.night_on);
     cJSON_AddNumberToObject(r, "schedsh", c.sched_start_h);
     cJSON_AddNumberToObject(r, "schedend", c.sched_end_h);
     cJSON_AddNumberToObject(r, "schedw", c.sched_power_w);
@@ -671,6 +671,7 @@ static cJSON *settings_json()
     cJSON_AddNumberToObject(r, "plugtype", c.plug_type);
     cJSON_AddStringToObject(r, "plughost", c.plug_host);
     cJSON_AddStringToObject(r, "plugpath", c.plug_path);
+    cJSON_AddBoolToObject(r, "schedon", c.sched_on);
     cJSON_AddStringToObject(r, "sched", c.sched);
     cJSON_AddNumberToObject(r, "schedeco", c.sched_eco_pct);
     cJSON_AddStringToObject(r, "fcurve", c.fan_curve);
@@ -999,7 +1000,7 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.ota_guard = get_bool(j, "otaguard", c.ota_guard);
     c.auto_update = get_bool(j, "autoupdate", c.auto_update);
 
-    c.sched_on = get_bool(j, "schedon", c.sched_on);
+    c.night_on = get_bool(j, "nighton", c.night_on);
     c.sched_start_h = (uint8_t) get_int(j, "schedsh", c.sched_start_h, 0, 23);
     c.sched_end_h = (uint8_t) get_int(j, "schedend", c.sched_end_h, 0, 23);
     c.sched_power_w = (uint16_t) get_int(j, "schedw", c.sched_power_w, 0, 2000);
@@ -1078,6 +1079,8 @@ static esp_err_t settings_post(httpd_req_t *req)
         char ph[sizeof(c.plug_host)];
         snprintf(ph, sizeof(ph), "%s", c.plug_host);
         if (copy_str(j, "plughost", ph, sizeof(ph))) {
+            size_t pl = strlen(ph);
+            while (pl && ph[pl - 1] == '/') ph[--pl] = 0;
             bool ok = true;
             for (const char *p = ph; *p; p++) ok &= *p > ' ' && *p != '"' && *p != '<' && *p != '>' && *p != '\\';
             if (ok) snprintf(c.plug_host, sizeof(c.plug_host), "%s", ph);
@@ -1594,16 +1597,16 @@ static esp_err_t swarm_get(httpd_req_t *req)
 // Wi-Fi and anything secret stay put: they belong to each miner.
 static const struct {
     const char *group;
-    const char *keys[10];
+    const char *keys[12];
 } COPY_GROUPS[] = {
-    {"quiet", {"quieton", "quietfrom", "quietto", "quietclk", "quietfan", "quietscr"}},
+    {"quiet", {"quieton", "quietfrom", "quietto", "quietclk", "quietfan", "quietscr", "quietShares"}},
     {"schedule", {"schedon", "sched", "schedeco"}},
     {"fan", {"fantgt", "fanmin", "fmode0", "fmode1", "fman0", "fman1", "fcurve"}},
     {"energy", {"eprice", "currency", "priceon", "pricesrc", "pricezone", "pricemax", "pricepath"}},
     {"tune", {"atune", "tgoal", "pcap"}},
-    {"pool", {"poolauto", "poolsmart", "poolrej", "poolslow"}},
+    {"pool", {"poolauto", "poolsmart", "poolrej", "poolslow", "sproxy"}},
     {"notify", {"notify", "rephour"}},
-    {"display", {"theme", "tiles", "bright", "scroff", "rotate", "h24", "fahr", "city", "lang"}},
+    {"display", {"theme", "autoTheme", "tiles", "bright", "scroff", "scrdim", "rotate", "h24", "fahr", "city", "lang"}},
 };
 
 static bool copy_to_swarm(cJSON *groups)
@@ -1995,6 +1998,7 @@ static esp_err_t api_guard(httpd_req_t *req)
          uri_eq("/api/pools") ||
          uri_eq("/api/settings") ||
          uri_eq("/api/events") ||
+         uri_eq("/api/support") ||
          strncmp(req->uri, "/api/logs", 9) == 0)) {
         char tok[40];
         session_of(req, tok, sizeof(tok));

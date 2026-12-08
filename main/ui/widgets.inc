@@ -279,15 +279,7 @@ static void refresh_widget(Widget &w)
         const uintptr_t tag = (uintptr_t) s.history_head + 1;
         if ((uintptr_t) lv_obj_get_user_data(w.aux) == tag) break;
         lv_obj_set_user_data(w.aux, (void *) tag);
-        float vmax = 1;
-        for (int i = 0; i < AF_HISTORY_LEN; i++)
-            if (s.history[i] > vmax) vmax = s.history[i];
-        lv_chart_set_range(w.aux, LV_CHART_AXIS_PRIMARY_Y, 0, (lv_coord_t) (vmax * 1.1f));
-        for (int i = 0; i < AF_HISTORY_LEN; i++) {
-            float h = s.history[(s.history_head + i) % AF_HISTORY_LEN];
-            w.series->y_points[i] = h > 0 ? (lv_coord_t) h : LV_CHART_POINT_NONE;
-        }
-        lv_chart_refresh(w.aux);
+        ui_fmt::refresh_history_chart(w.aux, w.series, s.history, AF_HISTORY_LEN, s.history_head);
         break;
     }
     case WType::ChipTemp:

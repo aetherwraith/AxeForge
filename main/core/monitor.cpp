@@ -251,22 +251,9 @@ static void monitor_task(void *)
             float vr_ceil = (cfg.tuner_vr_c >= 50 && (float) cfg.tuner_vr_c < lim.vr_ceil_c)
                                 ? (float) cfg.tuner_vr_c
                                 : lim.vr_ceil_c;
-            if (cfg.fan_curve_on && g_state.temp_ok) {
-                float t = g_state.chip_temp_max;
-                if (t <= cfg.fan_c_t[0]) a = cfg.fan_c_p[0];
-                else if (t >= cfg.fan_c_t[2]) a = cfg.fan_c_p[2];
-                else if (t <= cfg.fan_c_t[1] && cfg.fan_c_t[1] > cfg.fan_c_t[0])
-                    a = cfg.fan_c_p[0] + (t - cfg.fan_c_t[0]) * (cfg.fan_c_p[1] - cfg.fan_c_p[0]) / (float) (cfg.fan_c_t[1] - cfg.fan_c_t[0]);
-                else if (cfg.fan_c_t[2] > cfg.fan_c_t[1])
-                    a = cfg.fan_c_p[1] + (t - cfg.fan_c_t[1]) * (cfg.fan_c_p[2] - cfg.fan_c_p[1]) / (float) (cfg.fan_c_t[2] - cfg.fan_c_t[1]);
-                else a = cfg.fan_c_p[2];
-                if (a < floor_a) a = floor_a;
-                if (a > 100) a = 100;
-            } else {
-                float pi_tgt = cfg.fan_target_c;
-                if (cfg.autotune && pi_tgt > chip_ceil - 2.0f) pi_tgt = chip_ceil - 2.0f;
-                a = asic_pi.update(g_state.temp_ok ? g_state.chip_temp_max : -1, pi_tgt, floor_a);
-            }
+            float pi_tgt = cfg.fan_target_c;
+            if (cfg.autotune && pi_tgt > chip_ceil - 2.0f) pi_tgt = chip_ceil - 2.0f;
+            a = asic_pi.update(g_state.temp_ok ? g_state.chip_temp_max : -1, pi_tgt, floor_a);
             float v = vr_pi.update(g_state.vr_temp_ok ? g_state.vr_temp : -1, VR_FAN_TARGET_C,
                                    fmaxf(cfg.fan_min_pct, fan_floor[1]));
 #if AF_HEX_FAMILY
@@ -280,11 +267,13 @@ static void monitor_task(void *)
             for (int i = 0; i < 2; i++)
                 if (cfg.fan_mode[i] == 1) duty[i] = sensors_ok ? cfg.fan_manual[i] : 100;
             // a curve follows the hottest chip; the VR header keeps its own loop's
-            // duty when that asks for more
+            // duty when that asks for more, and never drops below the learned stall floor
             for (int i = 0; i < 2; i++) {
-                if (cfg.fan_mode[i] != 2) continue;
+                if (cfg.fan_mode[i] != 2 && !(i == 0 && cfg.fan_curve_on)) continue;
                 float c = sensors_ok && g_state.temp_ok ? fancurve::duty(cfg.fan_curve, g_state.chip_temp_max) : 100;
                 if (isnan(c)) continue;  // unreadable curve: the temperature loop stays
+                float fl = fmaxf(cfg.fan_min_pct, fan_floor[i]);
+                if (c < fl) c = fl;
                 duty[i] = i == 1 && v > c ? v : c;
             }
             bool night = settings::night_active();

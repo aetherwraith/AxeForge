@@ -57,7 +57,7 @@ struct Settings {
     bool fan_curve_on = false;   // 3-point curve instead of single PI target
     uint8_t fan_c_t[3] = {45, 58, 66};
     uint8_t fan_c_p[3] = {25, 55, 95};
-    // per fan header: 0 = auto (temperature loop), 1 = manual duty
+    // per fan header: 0 = auto (temperature loop), 1 = manual duty, 2 = curve (fan_curve)
     uint8_t fan_mode[2] = {0, 0};
     uint8_t fan_manual[2] = {60, 60};
     uint8_t tiles = 0;             // dashboard telemetry cards: 0 = bars (as before), 1 = gauges
@@ -129,7 +129,7 @@ struct Settings {
     char currency[5] = "€";
 
     // Day/night schedule (local NTP time)
-    bool sched_on = false;
+    bool night_on = false;
     uint8_t sched_start_h = 22;
     uint8_t sched_end_h = 7;
     uint16_t sched_power_w = 0;    // 0 = pause mining overnight, >0 = night power cap (W)
@@ -182,6 +182,7 @@ struct Settings {
 
     // weekly schedule: one letter per hour, Monday 00:00 first (7 x 24):
     // 'n' normal, 'e' eco (sched_eco_pct of the clock), 'o' chips off
+    bool sched_on = false;
     char sched[169] = "";
     uint8_t sched_eco_pct = 70;
 

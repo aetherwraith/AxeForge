@@ -35,6 +35,7 @@ static const uint8_t ADDR[2] = {0x4c, 0x4e};  // mux 0: chips 0-3, mux 1: chips 
 static int s_muxes = 0;
 static float s_temp[8];
 static int64_t s_when[8];
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_enabled = false;
 static volatile uint32_t s_gen = 0;  // bumped by enable(): a conversion from before is thrown away
 
@@ -74,7 +75,8 @@ static void reader_task(void *)
             vTaskDelay(pdMS_TO_TICKS(200));
             continue;
         }
-        for (int ch = 0; ch < 4 && s_enabled; ch++) {
+        const int max_ch = AF_NUM_ASICS < 4 ? AF_NUM_ASICS : 4;
+        for (int ch = 0; ch < max_ch && s_enabled; ch++) {
             uint32_t gen = s_gen;
             select(ch);  // both muxes share the select lines
             vTaskDelay(pdMS_TO_TICKS(SWITCH_SETTLE_MS));
@@ -84,8 +86,10 @@ static void reader_task(void *)
                 float t = correct(one_shot_remote(ADDR[m]));
                 // a diode that is open or shorted reads far outside this range
                 if (!isnan(t) && t > -10 && t < 150 && s_enabled && gen == s_gen) {
+                    portENTER_CRITICAL(&s_mux);
                     s_temp[m * 4 + ch] = t;
                     s_when[m * 4 + ch] = esp_timer_get_time();
+                    portEXIT_CRITICAL(&s_mux);
                 }
             }
         }
@@ -135,8 +139,12 @@ int chips()
 float chip(int index)
 {
     if (index < 0 || index >= chips()) return NAN;
-    if (s_when[index] == 0 || esp_timer_get_time() - s_when[index] > STALE_US) return NAN;
-    return s_temp[index];
+    portENTER_CRITICAL(&s_mux);
+    int64_t w = s_when[index];
+    float t = s_temp[index];
+    portEXIT_CRITICAL(&s_mux);
+    if (w == 0 || esp_timer_get_time() - w > STALE_US) return NAN;
+    return t;
 }
 
 } // namespace tmp451

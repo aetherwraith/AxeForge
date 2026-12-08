@@ -3,6 +3,8 @@
 #include <string.h>
 #include <time.h>
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs.h"
 
 static const char *TAG = "voltfloor";
@@ -20,6 +22,7 @@ static struct {
     Point p[MAX_POINTS];
 } s_f;
 #define MAGIC 0x56464c31
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void save()
 {
@@ -53,9 +56,13 @@ void load()
 void note_failure(uint16_t freq, uint16_t mv)
 {
     if (!freq || !mv) return;
+    portENTER_CRITICAL(&s_mux);
     // a failure at this clock or lower with at least this voltage already covers it
     for (const Point &p : s_f.p)
-        if (p.freq && p.freq <= freq && p.mv >= mv) return;
+        if (p.freq && p.freq <= freq && p.mv >= mv) {
+            portEXIT_CRITICAL(&s_mux);
+            return;
+        }
     // drop what this one covers (higher clock, lower voltage), then keep it
     for (Point &p : s_f.p)
         if (p.freq >= freq && p.mv <= mv) p = Point{};
@@ -69,6 +76,7 @@ void note_failure(uint16_t freq, uint16_t mv)
     }
     time_t now = time(NULL);
     s_f.p[slot] = Point{freq, mv, now > 1700000000 ? (uint32_t) now : 0};
+    portEXIT_CRITICAL(&s_mux);
     save();
     ESP_LOGW(TAG, "a chip stopped at %u MHz / %u mV: from now on at least %u mV from %u MHz up", freq, mv,
              mv + MARGIN_MV, freq);
@@ -76,9 +84,11 @@ void note_failure(uint16_t freq, uint16_t mv)
 
 uint16_t floor_mv(uint16_t freq)
 {
+    portENTER_CRITICAL(&s_mux);
     uint16_t f = 0;
     for (const Point &p : s_f.p)
         if (p.freq && p.freq <= freq && p.mv + MARGIN_MV > f) f = p.mv + MARGIN_MV;
+    portEXIT_CRITICAL(&s_mux);
     return f;
 }
 
@@ -90,8 +100,10 @@ uint16_t lift(uint16_t freq, uint16_t mv)
 
 void clear()
 {
+    portENTER_CRITICAL(&s_mux);
     memset(&s_f, 0, sizeof(s_f));
     s_f.magic = MAGIC;
+    portEXIT_CRITICAL(&s_mux);
     save();
     ESP_LOGI(TAG, "voltage floors cleared");
 }

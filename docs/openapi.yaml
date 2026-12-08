@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AxeForge miner API
-  version: 1.6.3
+  version: 1.6.4
   description: |
     The HTTP API every AxeForge miner serves at `http://<miner-ip>/api/...`. The web UI uses
     exactly these calls.
@@ -74,7 +74,7 @@ components:
         fcurve: {type: string, description: 'fan curve for mode 2: up to 4 points "temp:duty", temperatures rising (20-95 C), duty 10-100 %, e.g. 45:30,55:45,65:75,72:100'}
         fman0: {type: integer, description: 'fan 1 manual speed, %'}
         fman1: {type: integer, description: 'fan 2 manual speed, %'}
-        theme: {type: integer, description: '0 Forge, 1 Paper, 2 Ember, 3 DTV; reboots'}
+        theme: {type: integer, description: '0 Forge, 1 Paper, 2 Ember, 3 DTV'}
         autoTheme: {type: boolean, description: automatically use Paper 07:00-19:00 and dark theme at night}
         tiles: {type: integer, description: 'dashboard cards: 0 bars, 1 gauges'}
         bright: {type: integer, description: 'screen brightness, %'}
@@ -111,7 +111,7 @@ components:
         pricemax: {type: number, description: 'ct/kWh for Energy-Charts, the URL''s own unit otherwise'}
         eprice: {type: number, description: 'per kWh in currency, 0 = market price'}
         currency: {type: string}
-        schedon: {type: boolean}
+        nighton: {type: boolean, description: legacy night schedule}
         schedsh: {type: integer, description: 'night start hour (0-23)'}
         schedend: {type: integer, description: 'night end hour (0-23)'}
         schedw: {type: integer, description: 'night power cap W (0 = pause mining)'}

@@ -503,7 +503,7 @@ static void task(void *)
     while (true) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wifi::connected() ? 15000 : 2000));
         int64_t now_s = esp_timer_get_time() / 1000000;
-        if (!wifi::connected()) continue;
+        if (!wifi::connected() || s_installing) continue;
         if (s_check_req || now_s >= next_s) {
             bool asked = s_check_req;
             s_check_req = false;

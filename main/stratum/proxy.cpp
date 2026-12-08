@@ -142,16 +142,19 @@ static void handle_line(ProxyClient &c, const char *line, int up_pool, const Str
         snprintf(resp, sizeof(resp), "{\"id\":%ld,\"result\":{\"version-rolling\":true,\"version-rolling.mask\":\"%08lx\"},\"error\":null}\n",
                  id_val, (unsigned long) (info.version_mask ? info.version_mask : 0x1fffe000));
         send_str(c.fd, resp);
-    } else if (method && !strcmp(method, "mining.submit") && cJSON_IsArray(params) && cJSON_GetArraySize(params) >= 5) {
+    } else if (method && !strcmp(method, "mining.submit") && c.subscribed && c.authorized &&
+               cJSON_IsArray(params) && cJSON_GetArraySize(params) >= 5) {
         const char *job_id = cJSON_GetStringValue(cJSON_GetArrayItem(params, 1));
         const char *en2 = cJSON_GetStringValue(cJSON_GetArrayItem(params, 2));
         const char *ntime = cJSON_GetStringValue(cJSON_GetArrayItem(params, 3));
         const char *nonce = cJSON_GetStringValue(cJSON_GetArrayItem(params, 4));
         const char *ver = cJSON_GetArraySize(params) >= 6 ? cJSON_GetStringValue(cJSON_GetArrayItem(params, 5)) : nullptr;
-        char full_en2[68];
-        snprintf(full_en2, sizeof(full_en2), "a%x%s", (unsigned) (c.idx & 0x0f), en2 ? en2 : "");
-        bool ok = up_pool >= 0 && pools::submit_raw(up_pool, job_id ? job_id : "", full_en2,
-                                                   ntime ? ntime : "0", nonce ? nonce : "0", ver);
+        bool ok = false;
+        if (job_id && en2 && ntime && nonce && up_pool >= 0) {
+            char full_en2[68];
+            snprintf(full_en2, sizeof(full_en2), "a%x%s", (unsigned) (c.idx & 0x0f), en2);
+            ok = pools::submit_raw(up_pool, job_id, full_en2, ntime, nonce, ver);
+        }
         if (ok) s_shares++;
         snprintf(resp, sizeof(resp), "{\"id\":%ld,\"result\":%s,\"error\":null}\n", id_val, ok ? "true" : "false");
         send_str(c.fd, resp);

@@ -404,7 +404,7 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
 
         if (r.verdict == Verdict::Errors && !eff_goal && bumps < MAX_MV_BUMPS && mv + MV_STEP <= gates::max_mv()) {
             // more voltage usually fixes errors at a given clock
-            mv += MV_STEP;
+            mv = voltfloor::lift(f, mv + MV_STEP);
             bumps++;
             g_state.tuner.phase = TunerPhase::StepUp;
             note("Errors, raising voltage to %.0f mV", mv);
@@ -435,7 +435,10 @@ static bool climb(uint16_t &best_f, uint16_t &best_mv, float &best_ghs)
 static bool trim(uint16_t f, uint16_t &mv, float &ghs)
 {
     bool trimmed = false;
-    while (mv - MV_STEP >= CONFIG_AF_MIN_CORE_MV) {
+    uint16_t floor = voltfloor::floor_mv(f);
+    uint16_t min_mv = floor > CONFIG_AF_MIN_CORE_MV ? floor : CONFIG_AF_MIN_CORE_MV;
+    if (mv < min_mv) mv = min_mv;
+    while (mv >= min_mv + MV_STEP) {
         uint16_t trial = mv - MV_STEP;
         g_state.tuner.phase = TunerPhase::Measuring;
         note("Trimming: %.0f MHz @ %.0f mV", f, trial);

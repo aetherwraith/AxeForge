@@ -71,6 +71,8 @@ static void b_build_frame(lv_obj_t *scr)
     lv_obj_set_style_border_width(s_status_pill, 1, 0);
     s_status_dot = d_box(s_status_pill, 8, 7, 7, 7, C_GREEN, 0);
     s_status_lbl = label(s_status_pill, &lv_font_montserrat_12, C_GREEN, "BOOTING");
+    lv_label_set_long_mode(s_status_lbl, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_status_lbl, 94);
     lv_obj_align(s_status_lbl, LV_ALIGN_LEFT_MID, 22, 0);
     s_uptime_lbl = label(scr, &lv_font_montserrat_12, lv_color_hex(D_DIM), "");
     lv_obj_align(s_uptime_lbl, LV_ALIGN_TOP_RIGHT, -8, 10);

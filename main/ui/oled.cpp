@@ -422,9 +422,11 @@ int height() { return H; }
 void set_brightness(uint8_t pct)
 {
     if (g_state.quiet && pct > settings::get().quiet_screen_pct) pct = settings::get().quiet_screen_pct;
+    s_on = (pct > 0);
+    s_asleep = !s_on;
     if (s_ok) {
-        panel_power(pct > 0);
-        if (pct > 0) panel_contrast(pct);
+        panel_power(s_on);
+        if (s_on) panel_contrast(pct);
     }
 }
 void set_rotation(bool rotate_180)

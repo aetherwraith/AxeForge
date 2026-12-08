@@ -53,3 +53,15 @@ Ideas and enhancements beyond the current feature set:
     - Advertise `_axeforge._tcp` for instant Swarm discovery without probing non-miner hosts, and sleep disabled `sproxy`/`mqtt`/`solar` tasks with `ulTaskNotifyTake`.
 19. **Compressed `/api/screen.bmp`, OLED Burn-In Shift & Expanded CI Checks**
     - RLE/deflate screen preview (~5–10x smaller) with click-to-navigate, ±1 px OLED burn-in pixel shift, and expanded `api_contract.py` + `check_flasher.py` manifest parity checks.
+20. **Smart-Plug Wall Power Cap & Live PSU Efficiency**
+    - Optionally enforce `pcap` / `fleetw` against `plug::watts()` (outlet draw) and expose live PSU conversion efficiency (`pin / plug::watts()`).
+21. **Per-Client Vardiff & Client Telemetry in LAN Stratum Proxy (`proxy.cpp`)**
+    - Auto-adjust difficulty per LAN proxy client (~10–15 s/share) and expose connected client IP, worker, shares, and last-seen age in `/api/status`.
+22. **Automatic `voltfloor` Decay / Re-Verify & Thermal-Asymmetry Auto-Derate**
+    - Allow aged `voltfloor` entries to re-test when cool so transient PSU glitches don't permanently pin voltage higher, and auto-derate hot outlier chips (`ΔT > 12–15 °C`) via `chip_off` + fan boost before hitting `chipCrit`.
+23. **Timed Maintenance Mode (Alert & Tuner Snooze)**
+    - One-click 15/30-minute maintenance window in the UI/API that temporarily suppresses fault/pool/dust notifications and pauses `tuner` climb while servicing hardware.
+24. **Web UI Reconnecting Indicator, Swarm Drift Highlighting & CSV Export**
+    - Show a `"Reconnecting…"` header state when `/api/status` fails during reboot/OTA, highlight Swarm peers on a different firmware version or pool host, and add Swarm table CSV export.
+25. **Adaptive `job_ms`, NVS Write-Budget Guard & Prometheus Remote-Write**
+    - Scale `job_ms` with pool RTT/stale rate, coalesce/track NVS writes (`nvs_writes_since_boot`), and support periodic Prometheus remote-write / InfluxDB push for NAT/CGNAT setups.

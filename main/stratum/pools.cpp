@@ -540,11 +540,14 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
         xSemaphoreTake(p.io, portMAX_DELAY);
         int n = esp_transport_read(p.t, buf + fill, V1_RX_BUF - 1 - fill, 100);
         xSemaphoreGive(p.io);
-        if (n < 0 || (n == 0 && ready > 0 && cfg.proto == PoolProto::V1)) {
+        static int tls_zero = 0;
+        if (n < 0 || (n == 0 && ready > 0 && (cfg.proto == PoolProto::V1 || ++tls_zero >= 3))) {
+            tls_zero = 0;
             set_status(p, "Connection closed");
             break;
         }
         if (n == 0) continue;
+        tls_zero = 0;
         last_rx = esp_timer_get_time();
         fill += n;
         buf[fill] = 0;
@@ -1004,7 +1007,10 @@ void submit(int i, const Work &w, uint32_t nonce, uint32_t version, int chip)
         uint8_t en2[32];
         size_t en2_len = work::hex2bin(w.extranonce2, en2, sizeof(en2));
         uint8_t frame[128];
-        int n = sv2_build_submit_shares_extended(frame, sizeof(frame), p.channel_id, p.seq++,
+        xSemaphoreTake(p.lock, portMAX_DELAY);
+        uint32_t seq = p.seq++;
+        xSemaphoreGive(p.lock);
+        int n = sv2_build_submit_shares_extended(frame, sizeof(frame), p.channel_id, seq,
                                                  strtoul(w.job_id, NULL, 10), nonce, w.ntime, version, en2,
                                                  (uint8_t) en2_len);
         if (n > 0) send_frame(p, frame, n);
@@ -1017,9 +1023,12 @@ void submit(int i, const Work &w, uint32_t nonce, uint32_t version, int chip)
         user = worker;
     }
     json_escape(user, u_esc, sizeof(u_esc));
+    xSemaphoreTake(p.lock, portMAX_DELAY);
+    uint32_t sid = p.submit_id++;
+    xSemaphoreGive(p.lock);
     snprintf(line, sizeof(line),
              "{\"id\":%lu,\"method\":\"mining.submit\",\"params\":[\"%s\",\"%s\",\"%s\",\"%08lx\",\"%08lx\",\"%08lx\"]}\n",
-             (unsigned long) p.submit_id++, u_esc, w.job_id, w.extranonce2,
+             (unsigned long) sid, u_esc, w.job_id, w.extranonce2,
              (unsigned long) w.ntime, (unsigned long) nonce, (unsigned long) (version & w.version_mask));
     send_line(p, line);
 }

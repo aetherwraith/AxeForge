@@ -70,7 +70,7 @@ Settings &get() { return s_settings; }
 
 bool night_active()
 {
-    if (!s_settings.sched_on) return false;
+    if (!s_settings.night_on) return false;
     uint8_t s = s_settings.sched_start_h, e = s_settings.sched_end_h;
     if (s == e) return false;
     struct tm t;
@@ -311,7 +311,7 @@ void load()
     get_float(h, "pricemax", s.price_max);
     get_float(h, "eprice", s.energy_price);
     get_str(h, "currency", s.currency, sizeof(s.currency));
-    get_bool(h, "schedon", s.sched_on);
+    get_bool(h, "nighton", s.night_on);
     get_u8(h, "schedsh", s.sched_start_h);
     get_u8(h, "schedend", s.sched_end_h);
     get_u16(h, "schedw", s.sched_power_w);
@@ -476,7 +476,7 @@ void save()
     set_float(h, "pricemax", s.price_max);
     set_float(h, "eprice", s.energy_price);
     nvs_set_str(h, "currency", s.currency);
-    nvs_set_u8(h, "schedon", s.sched_on);
+    nvs_set_u8(h, "nighton", s.night_on);
     nvs_set_u8(h, "schedsh", s.sched_start_h);
     nvs_set_u8(h, "schedend", s.sched_end_h);
     nvs_set_u16(h, "schedw", s.sched_power_w);

@@ -43,6 +43,7 @@ static char *read_resp(esp_http_client_handle_t c, const char *url, size_t max_l
         } else if (buf) {
             buf[total] = 0;
         }
+        if (total == alloc_len - 1) esp_http_client_flush_response(c, NULL);
     } else if (!quiet) {
         ESP_LOGW(TAG, "HTTP %d for %.*s", status, (int) strcspn(url, "?"), url);
     }

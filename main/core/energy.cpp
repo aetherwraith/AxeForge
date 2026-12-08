@@ -4,6 +4,8 @@
 #include <string.h>
 #include <time.h>
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs.h"
 
 #include "core/board.h"
@@ -36,6 +38,7 @@ static struct Periods {
     int32_t week, month;  // year * 100 + week / month
 } s_per;
 #define PMAGIC 0x454E5750
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void save()
 {
@@ -110,8 +113,8 @@ void tick()
         // ISO-ish week: Monday first, counted from the first Monday of the year
         const int32_t week = (tm.tm_year + 1900) * 100 + (tm.tm_yday + 7 - (tm.tm_wday + 6) % 7) / 7;
         const int32_t month = (tm.tm_year + 1900) * 100 + tm.tm_mon + 1;
-        if (week != s_per.week) s_per.week = week, s_per.kwh_week = s_per.cost_week = 0;
-        if (month != s_per.month) s_per.month = month, s_per.kwh_month = s_per.cost_month = 0;
+        if (week != s_per.week) { s_per.week = week, s_per.kwh_week = s_per.cost_week = 0; dirty = true; }
+        if (month != s_per.month) { s_per.month = month, s_per.kwh_month = s_per.cost_month = 0; dirty = true; }
     }
     // a plug at the wall measures the power supply too: when there is one, it counts
     const float wall = plug::watts();
@@ -120,6 +123,7 @@ void tick()
         double kwh = w / 3600.0 / 1000.0;
         const char *src;
         double p = price_per_kwh(&src);
+        portENTER_CRITICAL(&s_mux);
         s_tot.kwh_total += kwh;
         s_tot.kwh_today += kwh;
         s_per.kwh_week += kwh;
@@ -130,6 +134,7 @@ void tick()
             s_per.cost_week += kwh * p;
             s_per.cost_month += kwh * p;
         }
+        portEXIT_CRITICAL(&s_mux);
         dirty = true;
     }
     if (++since_save >= SAVE_EVERY_S) {
@@ -143,12 +148,14 @@ void tick()
 
 void reset_totals()
 {
+    portENTER_CRITICAL(&s_mux);
     memset(&s_tot, 0, sizeof(s_tot));
     s_tot.magic = MAGIC;
     time_t now = time(NULL);
     s_tot.since = now > 1700000000 ? (uint32_t) now : 0;
     memset(&s_per, 0, sizeof(s_per));
     s_per.magic = PMAGIC;
+    portEXIT_CRITICAL(&s_mux);
     save();
     ESP_LOGI(TAG, "energy totals reset");
 }
@@ -156,21 +163,25 @@ void reset_totals()
 cJSON *json()
 {
     const Settings &c = settings::get();
+    portENTER_CRITICAL(&s_mux);
+    Totals tot = s_tot;
+    Periods per = s_per;
+    portEXIT_CRITICAL(&s_mux);
     cJSON *r = cJSON_CreateObject();
     const char *src;
     double p = price_per_kwh(&src);
     cJSON_AddStringToObject(r, "currency", c.currency);
     cJSON_AddStringToObject(r, "priceFrom", src);
     if (!isnan(p)) cJSON_AddNumberToObject(r, "price", round(p * 10000) / 10000);
-    cJSON_AddNumberToObject(r, "kwhToday", round(s_tot.kwh_today * 1000) / 1000);
-    cJSON_AddNumberToObject(r, "kwhTotal", round(s_tot.kwh_total * 1000) / 1000);
-    cJSON_AddNumberToObject(r, "costToday", round(s_tot.cost_today * 100) / 100);
-    cJSON_AddNumberToObject(r, "costTotal", round(s_tot.cost_total * 100) / 100);
-    cJSON_AddNumberToObject(r, "kwhWeek", round(s_per.kwh_week * 1000) / 1000);
-    cJSON_AddNumberToObject(r, "costWeek", round(s_per.cost_week * 100) / 100);
-    cJSON_AddNumberToObject(r, "kwhMonth", round(s_per.kwh_month * 1000) / 1000);
-    cJSON_AddNumberToObject(r, "costMonth", round(s_per.cost_month * 100) / 100);
-    cJSON_AddNumberToObject(r, "since", s_tot.since);
+    cJSON_AddNumberToObject(r, "kwhToday", round(tot.kwh_today * 1000) / 1000);
+    cJSON_AddNumberToObject(r, "kwhTotal", round(tot.kwh_total * 1000) / 1000);
+    cJSON_AddNumberToObject(r, "costToday", round(tot.cost_today * 100) / 100);
+    cJSON_AddNumberToObject(r, "costTotal", round(tot.cost_total * 100) / 100);
+    cJSON_AddNumberToObject(r, "kwhWeek", round(per.kwh_week * 1000) / 1000);
+    cJSON_AddNumberToObject(r, "costWeek", round(per.cost_week * 100) / 100);
+    cJSON_AddNumberToObject(r, "kwhMonth", round(per.kwh_month * 1000) / 1000);
+    cJSON_AddNumberToObject(r, "costMonth", round(per.cost_month * 100) / 100);
+    cJSON_AddNumberToObject(r, "since", tot.since);
     const float wall = plug::watts();
     cJSON_AddStringToObject(r, "measuredAt", isnan(wall) ? "miner" : "wall");
     double w = !isnan(wall) ? wall : board::is_powered() ? g_state.pin : 0;

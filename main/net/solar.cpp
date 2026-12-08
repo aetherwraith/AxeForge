@@ -88,6 +88,7 @@ static void solar_task(void *)
             ESP_LOGW(TAG, "%s", s_err);
         }
         const bool fresh = s_read_s && up - s_read_s < STALE_S;
+        if (!fresh) s_export = NAN;
         // the meter already counts what the miner draws: add it back to get what
         // would be there for it
         const float draw = board::is_powered() && !isnan(g_state.pin) ? g_state.pin : 0;
