@@ -45,3 +45,8 @@ chip_temp_from_vr = true  # no TMP1075 found: the regulator next to the chip sta
 freq_mhz = 425
 mv = 1010
 display_type = 1
+
+[envelope]                # same headroom as the NerdQaxe++
+power_pct = 10
+mv = 50
+freq_mhz = 50

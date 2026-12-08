@@ -180,12 +180,14 @@ static void x_refresh_lottery()
 
 // ------------------------------------------------------------------ celebration
 // A full-screen burst on the top layer: a new all-time best share (6 s) or a
-// found block (20 s). Confetti squares fall while the text holds.
+// found block (10 min, or until tapped). Confetti squares fall while the text holds.
 #define X_CONFETTI 18
 static lv_obj_t *x_cel = nullptr;
 static uint32_t x_cel_until = 0;
 
 static void x_fall(void *o, int32_t v) { lv_obj_set_y((lv_obj_t *) o, (lv_coord_t) v); }
+
+static void x_cel_tap(lv_event_t *) { x_cel_until = lv_tick_get(); }
 
 static void x_celebrate(bool block)
 {
@@ -198,6 +200,8 @@ static void x_celebrate(bool block)
     lv_obj_set_style_bg_color(x_cel, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(x_cel, LV_OPA_80, 0);
     lv_obj_clear_flag(x_cel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(x_cel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(x_cel, x_cel_tap, LV_EVENT_CLICKED, NULL);
     static const uint32_t cols[] = {0xff9f1c, 0x00e5ff, 0xff2bd6, 0x2bff88, 0xffc83d, 0x8b5cff};
     for (int i = 0; i < X_CONFETTI; i++) {
         lv_obj_t *c = lv_obj_create(x_cel);
@@ -222,9 +226,13 @@ static void x_celebrate(bool block)
     char d[16];
     fmt_diff(g_state.best_diff, d, sizeof(d));
     lv_obj_t *s = label(x_cel, XF_MID, C_TEXT, "");
-    lv_label_set_text_fmt(s, block ? "Check your pool and wallet" : "difficulty %s", d);
+    if (block)
+        lv_label_set_text_fmt(s, "height %lu\nCheck your pool and wallet", (unsigned long) g_state.last_block_height);
+    else
+        lv_label_set_text_fmt(s, "difficulty %s", d);
+    lv_obj_set_style_text_align(s, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align_to(s, t, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
-    x_cel_until = lv_tick_get() + (block ? 20000 : 6000);
+    x_cel_until = lv_tick_get() + (block ? 600000 : 6000);
 }
 
 // Called with every screen refresh (twice a second)

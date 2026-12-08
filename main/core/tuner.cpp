@@ -16,6 +16,7 @@
 #include "core/psu.h"
 #include "core/quiet.h"
 #include "core/throttle.h"
+#include "core/voltfloor.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "mining/miner.h"
@@ -147,7 +148,10 @@ static void note(const char *fmt, float a = 0, float b = 0)
 // quiet hours, solar and heater pause the search and the watch; the tuned point stays saved
 static bool should_abort()
 {
-    return s_restart || !settings::get().autotune || !board::is_powered() || throttle::pct() < 100;
+    // Fault: the chips are cut, or being brought back up by the monitor's retry (powered
+    // before they are counted); a search measuring then saw a chain that wasn't running
+    return s_restart || !settings::get().autotune || !board::is_powered() || throttle::pct() < 100 ||
+           g_state.status == SysStatus::Fault;
 }
 
 // The input power the tuner may use: the board's limit, or the user's cap below it.
@@ -197,7 +201,7 @@ static void clear_offsets()
 static bool apply(uint16_t freq, uint16_t mv)
 {
     freq = board::clamp_freq(held(freq));
-    mv = board::clamp_mv(mv);
+    mv = board::clamp_mv(voltfloor::lift(freq, mv));  // never below what this miner has shown it needs
     g_state.tuner.trial_freq = freq;
     g_state.tuner.trial_mv = mv;
     bool ok = true;
@@ -652,7 +656,7 @@ static void tuner_task(void *)
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
-        if (!board::is_powered() || !g_state.pool_connected) {
+        if (!board::is_powered() || !g_state.pool_connected || g_state.status == SysStatus::Fault) {
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
@@ -725,8 +729,13 @@ static void tuner_task(void *)
             // A new search climbs; it never jumps above the board's stock point in
             // one step. A start point above it (typed in, or a stale form, #89) put
             // a Naja Duo straight at 1.2 V and over its power limit.
-            apply(cfg.freq_mhz < AF_STOCK_FREQ_MHZ ? cfg.freq_mhz : AF_STOCK_FREQ_MHZ,
-                  cfg.core_mv < AF_STOCK_MV ? cfg.core_mv : AF_STOCK_MV);
+            // The voltage stays where the chips run now: they ran it at a higher clock,
+            // and less clock at the same voltage is stable. Dropping to the stock
+            // voltage with the clock stopped a chip within seconds on a NerdQaxe++
+            // that needs 1200 mV at 600 MHz, and the chain came back short after.
+            uint16_t start_mv = cfg.core_mv < AF_STOCK_MV ? cfg.core_mv : AF_STOCK_MV;
+            if (board::is_powered() && board::core_mv() > start_mv) start_mv = board::core_mv();
+            apply(cfg.freq_mhz < AF_STOCK_FREQ_MHZ ? cfg.freq_mhz : AF_STOCK_FREQ_MHZ, start_mv);
         }
 
         uint16_t best_f = board::freq_mhz(), best_mv = board::core_mv();

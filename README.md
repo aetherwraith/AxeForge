@@ -5,12 +5,12 @@
 **Open firmware for Bitaxe and NerdQAxe miners.**
 An auto-tuner, up to four pools, Stratum V2, and a screen and web UI you can make your own.
 
-[![Release](https://img.shields.io/github/v/release/IsSasoriDev/AxeForge?display_name=tag&color=ff8000)](https://github.com/IsSasoriDev/AxeForge/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/IsSasoriDev/AxeForge/total?color=ff8000&label=downloads)](https://github.com/IsSasoriDev/AxeForge/releases)
+[![Release](https://img.shields.io/github/v/release/IsSasoriDev/AxeForge?display_name=tag&color=ff8000)](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/IsSasoriDev/AxeForge/total?color=ff8000&label=downloads)](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases)
 [![Build](https://github.com/IsSasoriDev/AxeForge/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/IsSasoriDev/AxeForge/actions/workflows/build.yml)
 [![License: GPL-3.0](https://img.shields.io/github/license/IsSasoriDev/AxeForge)](LICENSE)
 
-**[Install from your browser](https://issasoridev.github.io/AxeForge/)** &nbsp;·&nbsp; [Releases](https://github.com/IsSasoriDev/AxeForge/releases) &nbsp;·&nbsp; [Supported boards](#supported-boards) &nbsp;·&nbsp; [AxeMobile app](https://github.com/IsSasoriDev/AxeMobile)
+**[Install from your browser](https://issasoridev.github.io/AxeForge/)** &nbsp;·&nbsp; [Releases](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases) &nbsp;·&nbsp; [Supported boards](#supported-boards) &nbsp;·&nbsp; [AxeMobile app](https://anvil.hitech-gsm.ro/eduionita/AxeMobile)
 
 </div>
 
@@ -135,7 +135,11 @@ Every board below has been run by owners, apart from the ones marked otherwise. 
 - **Best shares and 24-hour charts:** the 10 best shares (difficulty, time, pool, chip), kept across reboots, and hashrate, chip temperature and power for the last 24 hours, one point per 5 minutes.
 - **Notifications:** Discord (webhook) and Telegram (bot) messages for a found block, a new best share, faults and power cuts, no pool for 5 minutes, and the miner starting. Pick which ones under *System → Notifications*.
 - **Watchdogs:** if the chips keep drawing power but nothing comes back from them (no results for 2-10 minutes, or a hashrate stuck on one value for 3), the chips are restarted at the same clock; three times in an hour counts as a fault. A pool that leaves shares unanswered for 5 minutes, or sends no new V1 work for 10, is reconnected. *System* shows what they did since boot.
-- **Self-update:** the miner checks GitHub for a new release every 6 hours. *Update now* installs it, or with auto-update on it installs by itself (not while a fault or an update is pending).
+- **Self-update:** the miner checks for a new release every 6 hours, on the AxeForge site first and GitHub second (or an address you set). *Update now* installs it, or with auto-update on it installs by itself (not while a fault or an update is pending). Releases are signed: the miner checks `<file>.sig` against the AxeForge key before it switches over and refuses an unsigned or changed file.
+- **Smart plug, weekly schedule, fan curve:** a Shelly or Tasmota plug gives the real power at the wall; the week can be planned hour by hour (normal, eco, off); a fan header can follow a curve of up to 4 points.
+- **Voltage floors and weak chips:** a clock where the chips stopped never runs below that voltage plus 25 mV again; a chip that stops twice in a week is reported.
+- **Smarter failover and Swarm copy:** a pool that rejects too much or answers too slowly is skipped for 30 minutes; Swarm copies groups of settings to the other AxeForge miners.
+- **Support file:** one download with everything a bug report needs, without passwords.
 - **Self-test:** *System → Self-test* checks sensors, regulator, chips and fans, then measures hashrate, hardware errors and power for a minute while mining.
 - **Two-factor login:** optional. With it on, every change (settings, pools, firmware upload) needs a 6-digit code from an authenticator app; a login lasts 12 hours or until a reboot. If you lose the app, reflash with *Erase*.
 - **Setup without typing:** *Network* lists the Wi-Fi networks in range. While the setup network is open, the miner can also be set up over Bluetooth with Espressif's free "ESP BLE Provisioning" app (it shows up as `PROV_AXEFORGE_XXXX`). Bluetooth turns off and gives its memory back once Wi-Fi works.
@@ -235,7 +239,7 @@ Later updates don't need USB: upload your board's file under **System → Firmwa
 
 ### Flashing without the web flasher
 
-If the web flasher is down (or you'd rather not use a browser), flash over USB with Espressif's `esptool`. Download your board's files from the [Releases](https://github.com/IsSasoriDev/AxeForge/releases) page first. Update files are listed one per board; the full images are all in `axeforge-factory-images.zip` (since 1.5.0), and `SHA256SUMS.txt` covers both:
+If the web flasher is down (or you'd rather not use a browser), flash over USB with Espressif's `esptool`. Download your board's files from the [Releases](https://anvil.hitech-gsm.ro/eduionita/AxeForge/releases) page first. Update files are listed one per board; the full images are all in `axeforge-factory-images.zip` (since 1.5.0), and `SHA256SUMS.txt` covers both:
 
 | Board | Update file | Full image |
 |---|---|---|
@@ -349,6 +353,23 @@ git push origin v1.4.0
 The workflow writes the tag into `version.txt`, builds every board with ESP-IDF v5.3.2 and creates a GitHub Release with each board's update file and full image (see the table under Flashing) and `SHA256SUMS.txt`.
 
 Tags with a dash (for example `v1.5.0-beta1`) are marked as pre-releases.
+
+### Signing a release
+
+Miners from 1.6.0 on only install a release whose files are signed. The key pair is made once:
+
+```bash
+python scripts/sign_release.py --new-key   # writes ~/.axeforge/release-signing-key.pem
+python scripts/sign_release.py --pubkey    # the public key, already in main/net/release_key.h
+```
+
+Keep the private key out of the repository and back it up: without it, no miner will take a new release. For each release, sign every update file and upload the `.sig` next to it:
+
+```bash
+python scripts/sign_release.py axeforge.bin axeforge-*.bin
+```
+
+`AXEFORGE_SIGNING_KEY` points the script at a key somewhere else.
 
 A release tag also publishes the web flasher (`flasher/`) to GitHub Pages with that version's firmware. This needs a one-time setting: **Settings → Pages → Source: GitHub Actions**. Pre-releases don't replace the public flasher.
 

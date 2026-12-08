@@ -218,6 +218,13 @@ html[data-theme=paper] .pill{background:transparent}
 .tbl td{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}.tbl tr:last-child td{border-bottom:0}
 .tbl td.r,.tbl th.r{text-align:right}.tbl tr.off td{opacity:.5}.tbl a{color:var(--cyan);text-decoration:none;font-weight:600}
 .fanst{font-size:12px;color:var(--dim);margin-top:2px}
+.sgrid{display:grid;grid-template-columns:34px repeat(24,1fr);gap:2px;margin-top:12px;user-select:none;touch-action:none;font-size:10px;color:var(--dim)}
+.sgrid .sh{text-align:left}.sgrid .sd{line-height:16px}
+.sgrid .sc{height:16px;border-radius:3px;background:var(--line);cursor:pointer}.sgrid .sc[data-v=e]{background:var(--cyan);opacity:.7}.sgrid .sc[data-v=o]{background:var(--red);opacity:.75}
+#swcopy{display:inline-flex;flex-wrap:wrap;gap:4px 12px;font-size:13px}#swcopy input{width:auto;margin-right:4px}
+#blkpage{position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.86);display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer;animation:bpin .4s}
+#blkpage .bp1{font-size:clamp(40px,9vw,96px);font-weight:800;color:var(--orange);text-shadow:0 0 40px var(--orange)}#blkpage .bp2{font-size:20px;color:#fff;margin-top:12px}#blkpage .bp3{font-size:13px;color:#aaa;margin-top:24px}
+@keyframes bpin{from{opacity:0;transform:scale(1.1)}}
 /* self-test, scan list, login */
 .st{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:baseline;margin-top:6px}
 .st b{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--dim);text-align:center}
@@ -289,7 +296,7 @@ html[data-scr=oled] .lcd{display:none!important}html:not([data-scr=oled]) .oled{
 </div>
 <div class="grid g2 mb">
  <div class="card"><h3>Power bill &amp; odds <span class="tag" id="enfrom">--</span></h3>
-  <div class="kv"><div>Today</div><div id="entoday">--</div><div>Per day at this power</div><div id="enday">--</div><div>Since <span id="ensince">--</span></div><div id="entotal">--</div>
+  <div class="kv"><div>Today</div><div id="entoday">--</div><div>This week</div><div id="enweek">--</div><div>This month</div><div id="enmonth">--</div><div>Per day at this power</div><div id="enday">--</div><div>Since <span id="ensince">--</span></div><div id="entotal">--</div>
   <div>Block today</div><div id="odday">--</div><div>Block this month</div><div id="odmonth">--</div><div>Block this year</div><div id="odyear">--</div><div>One block every</div><div id="odevery">--</div></div>
   <p class="note" id="ennote"></p></div>
  <div class="card"><h3>Heatsink <span class="tag" id="dustst">learning</span></h3>
@@ -310,7 +317,7 @@ html[data-scr=oled] .lcd{display:none!important}html:not([data-scr=oled]) .oled{
  <div class="card"><h3>This miner</h3>
   <div class="kv"><div>Uptime</div><div id="kup">--</div><div>Wi-Fi</div><div id="krssi">--</div><div>Board</div><div id="kboard">--</div><div>Firmware</div><div id="kver">--</div><div>Watchdog</div><div id="kwd" title="Restarts the chips when they go silent, reconnects a pool that stops answering">--</div></div></div>
 </div>
-<a id="axm" href="https://github.com/IsSasoriDev/AxeMobile" target="_blank" rel="noopener" title="AxeMobile on GitHub">
+<a id="axm" href="https://anvil.hitech-gsm.ro/eduionita/AxeMobile" target="_blank" rel="noopener" title="AxeMobile">
  <i class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></i>
  <div><b>AxeMobile</b><span>Watch and manage all your miners from one app. Open source.</span></div>
  <button class="x" type="button" aria-label="Hide" title="Hide">&times;</button>
@@ -330,6 +337,7 @@ html[data-scr=oled] .lcd{display:none!important}html:not([data-scr=oled]) .oled{
  <div class="btns" style="margin-top:14px"><input id="swip" placeholder="192.168.1.20" inputmode="decimal" style="max-width:190px">
   <button class="btn alt" onclick="swAdd()">Add miner</button><button class="btn" onclick="swScan()">Scan network</button></div>
  <div class="btns" style="margin-top:8px"><span class="meta" style="margin-right:4px">Every AxeForge miner in the list:</span><button class="btn alt sm" onclick="swAct('quiet_on')">Quiet hours on</button><button class="btn alt sm" onclick="swAct('quiet_off')">Quiet hours off</button><button class="btn alt sm" onclick="swAct('identify')">Identify</button><button class="btn alt sm" onclick="swAct('preset_eco')">Eco</button><button class="btn alt sm" onclick="swAct('preset_bal')">Balanced</button><button class="btn alt sm" onclick="swAct('preset_max')">Max OC</button><button class="btn alt sm" onclick="swAct('update')">Update</button><button class="btn alt sm" onclick="swRestart()">Restart</button></div>
+ <div class="btns" style="margin-top:8px"><span class="meta" style="margin-right:4px">Copy this miner's settings:</span><span class="checks" id="swcopy"><label><input type="checkbox" value="quiet" checked> Quiet hours</label><label><input type="checkbox" value="schedule" checked> Schedule</label><label><input type="checkbox" value="fan"> Fans</label><label><input type="checkbox" value="energy"> Prices</label><label><input type="checkbox" value="tune"> Tuning goal</label><label><input type="checkbox" value="pool"> Pool switching</label><label><input type="checkbox" value="notify"> Notification events</label><label><input type="checkbox" value="display"> Screen &amp; language</label></span><button class="btn alt sm" onclick="swCopy()">Copy to the others</button></div>
  <p class="note" id="swres" style="display:none"></p>
  <p class="note">Works with AxeForge, AxeOS (Bitaxe) and NerdQAxe stock firmware. This miner polls the others itself, so their pages never have to be opened from here. Scanning checks every address in this miner's /24 network.</p></div>
 <div class="card mb"><h3>Bulk actions (AxeForge peers) <span class="tag" id="swbulk">idle</span></h3>
@@ -374,6 +382,11 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <label title="A pool whose block template keeps more than this share of the reward for itself counts as not paying you. 100 turns the check off.">Highest pool fee you accept (%)</label><input name="payfee" type="number" min="0" max="100" step="1">
 <p class="note">Only for usernames that are a Bitcoin address (solo mining). With "don't send work", a pool whose block template would pay you less than 100% minus this fee gets no jobs until its next template does; the other pools carry on. 100 means any fee is fine and only a template that doesn't pay you at all is skipped.</p></div>
 <div class="btns"><button class="btn">Save payout check</button></div></form>
+<form data-f><div class="card" style="margin-top:16px"><h3>Smart switching <span class="tag" id="psmartst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Leave a pool that misbehaves</b><span>Failover mode only. A pool that rejects too many of the last 50 shares, or takes too long to answer them, is skipped for 30 minutes while another pool is healthy. If every pool is in trouble, the miner keeps mining on the first one.</span></div><input class="tg" type="checkbox" name="poolsmart"></div>
+<div class="row" style="margin-top:12px"><div><label>Rejected shares above (%)</label><input name="poolrej" type="number" min="2" max="50"></div><div><label>Answer time above (ms)</label><input name="poolslow" type="number" min="500" max="20000" step="100"></div></div>
+<p class="note" id="psmartinfo"></p></div>
+<div class="btns"><button class="btn">Save smart switching</button></div></form>
 <div class="card" style="margin-top:14px"><h3>Best shares <span class="tag" id="scorecount">--</span></h3>
   <div style="overflow-x:auto"><table class="tbl" id="scores"></table></div>
   <div class="btns" style="margin-top:10px"><button class="btn alt sm" onclick="resetScores()">Clear list</button><span class="meta">The ten highest-difficulty shares this miner has found, kept across reboots.</span></div></div>
@@ -407,19 +420,26 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="row" style="margin-top:12px"><div><label title="What you pay per kWh, for the power bill card. Leave 0 to use the market price from the price source above.">Your electricity price (per kWh)</label><input name="eprice" type="number" min="0" step="0.001" placeholder="0 = market price above"></div>
 <div><label title="The symbol shown next to costs on the dashboard.">Currency</label><input name="currency" maxlength="4" placeholder="€"></div></div>
 <p class="note">For the power bill card on the dashboard. With no price of your own, the Energy-Charts market price above is used while the price mode is on (wholesale, without taxes and fees).</p></div>
-<div class="card"><h3>Schedule &amp; Quiet Hours <span class="tag" id="quietst">off</span></h3>
-<div class="switch" style="padding-top:0"><div><b>Run quieter at night (clock &amp; fan cap)</b><span>Between these hours the chips run at a lower clock and the fans are capped. The tuner pauses and keeps its point for the morning. Near a temperature limit the fans still go to full speed.</span></div><input class="tg" type="checkbox" name="quieton"></div>
+<div class="card"><h3>Smart plug <span class="tag" id="plugst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Read power at the wall</b><span>A smart plug between the power supply and the wall measures what the miner really draws, power supply losses included. The power bill card and J/TH at the wall then use it. Read every 10 seconds on your network.</span></div><input class="tg" type="checkbox" name="plugon"></div>
+<div class="row" style="margin-top:12px"><div><label>Plug</label><select name="plugtype" id="plugtype" onchange="plugUi()"><option value="0">Shelly Plus / Gen2+</option><option value="1">Shelly Plug S / Gen1</option><option value="2">Tasmota</option><option value="3">Other (URL with JSON)</option></select></div>
+<div><label id="plughl">Address</label><input name="plughost" placeholder="192.168.1.60" autocomplete="off"></div></div>
+<div id="plugprow"><label title="Where the watts sit in the JSON, as dotted keys and indexes.">Path to the watts</label><input name="plugpath" placeholder="e.g. power or ENERGY.Power"></div>
+<p class="note" id="pluginfo">Use the plug's IP address. Shelly and Tasmota need no login for reading.</p></div>
+<div class="card"><h3>Quiet hours <span class="tag" id="quietst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Run quieter at night</b><span>Between these hours the chips run at a lower clock and the fans are capped, for a miner in a bedroom or living room. The tuner pauses and keeps its point for the morning. Near a temperature limit the fans still go to full speed.</span></div><input class="tg" type="checkbox" name="quieton"></div>
 <div class="row" style="margin-top:12px"><div><label>From</label><select name="quietfrom"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div><div><label>Until</label><select name="quietto"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div></div>
 <div class="row"><div><label title="The clock during quiet hours, as a share of the normal (tuned or manual) clock. The voltage stays, so it stays stable.">Clock (% of normal) <span class="rv" id="qcv"></span></label><input type="range" name="quietclk" min="50" max="100" step="5" oninput="qcv.textContent=this.value"></div>
 <div><label title="The fans never run faster than this in quiet hours, unless a chip or the regulator gets close to its limit.">Fans at most (%) <span class="rv" id="qfv"></span></label><input type="range" name="quietfan" min="20" max="100" step="5" oninput="qfv.textContent=this.value"></div></div>
 <div class="row"><div><label title="The screen on the miner during quiet hours. 0 switches it off; a button press still lights it.">Screen at most (%) <span class="rv" id="qsv"></span></label><input type="range" name="quietscr" min="0" max="100" step="5" oninput="qsv.textContent=this.value"></div><div></div></div>
-<hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-<div class="switch" style="padding-top:0"><div><b>Night power cap / pause schedule</b><span>Optional hard watt cap or full overnight pause during local night hours (uses the same local city time).</span></div><input class="tg" type="checkbox" name="schedon"></div>
-<div class="row" style="margin-top:10px"><div><label>Start hour (0–23)</label><input name="schedsh" type="number" min="0" max="23"></div>
-<div><label>End hour (0–23)</label><input name="schedend" type="number" min="0" max="23"></div>
-<div><label title="0 pauses mining completely overnight">Night power cap (W)</label><input name="schedw" type="number" min="0" max="2000" placeholder="0 = pause"></div>
-<div><label title="0 leaves fan uncapped">Night max fan (%)</label><input name="schedfan" type="number" min="0" max="100" placeholder="0 = uncapped"></div></div>
-<p class="note">Both use the city time zone under Clock &amp; weather (UTC without one). Quiet Hours, Solar, and Heater take the lowest clock %.</p></div>
+<p class="note">Uses the time zone of the city under Clock &amp; weather (UTC without one). Nothing changes until the clock is set.</p></div>
+<div class="card"><h3>Weekly schedule <span class="tag" id="schedst">off</span></h3>
+<div class="switch" style="padding-top:0"><div><b>Plan the week hour by hour</b><span>Click or drag over the hours to set each one: normal, eco (lower clock) or off (chips stopped). Handy for cheap night tariffs or an office that is empty at weekends. Uses the clock's time zone.</span></div><input class="tg" type="checkbox" name="schedon"></div>
+<input type="hidden" name="sched" id="schedv">
+<div class="sgrid" id="sgrid"></div>
+<div class="btns" style="margin:8px 0 0"><span class="meta">Paint with:</span><span class="seg" id="spaint"><button type="button" data-v="n" class="on">Normal</button><button type="button" data-v="e">Eco</button><button type="button" data-v="o">Off</button></span><button type="button" class="btn alt sm" onclick="schedFill('n')">Clear</button></div>
+<div><label>Eco clock (% of normal) <span class="rv" id="sev"></span></label><input type="range" name="schedeco" min="30" max="100" step="5" oninput="sev.textContent=this.value"></div>
+<p class="note">Quiet hours, solar, heater and the schedule all work together: the lowest clock of them wins. Nothing changes until the clock is set.</p></div>
 <div class="card"><h3>Solar surplus <span class="tag" id="solarst">off</span></h3>
 <div class="switch" style="padding-top:0"><div><b>Mine on spare solar power</b><span>Reads what your house sends to the grid, in watts, from any URL that returns JSON (Home Assistant, a Shelly EM, your inverter). With enough to spare the miner runs normally; with less it runs slower or stops, as set below. If the reading stops coming, it mines as usual.</span></div><input class="tg" type="checkbox" name="solaron"></div>
 <div class="row" style="margin-top:12px"><div><label>URL</label><input name="solarurl" placeholder="http://192.168.1.50/status"></div><div><label title="Where the watts sit in the JSON, as dotted keys and indexes, for example emeters.0.power.">Path to the number</label><input name="solarpath" placeholder="e.g. emeters.0.power"></div></div>
@@ -447,10 +467,12 @@ hashrate as one chip per pool — or uses them as failover.</div>
  <div><label>Point 3 (°C / %)</label><div style="display:flex;gap:6px"><input name="fct2" type="number" min="30" max="75" step="1"><input name="fcp2" type="number" min="10" max="100" step="1"></div></div>
 </div>
 <div class="row" style="margin-top:6px">
-<div><label title="Auto follows the chip temperature target; Manual holds the duty below. Lost sensors and the last degrees before a ceiling still force 100%.">Fan 1 · ASIC header</label><div class="fanst" id="fan1st">--</div><select name="fmode0"><option value="0">Auto (follows chip temp)</option><option value="1">Manual</option></select>
+<div><label title="Auto follows the chip temperature target; Manual holds the duty below. Lost sensors and the last degrees before a ceiling still force 100%.">Fan 1 · ASIC header</label><div class="fanst" id="fan1st">--</div><select name="fmode0"><option value="0">Auto (follows chip temp)</option><option value="1">Manual</option><option value="2">Curve (below)</option></select>
 <label title="Fixed duty for this header while its mode is Manual.">Manual speed <span class="rv" id="fm0v"></span></label><input type="range" name="fman0" min="20" max="100" oninput="fm0v.textContent=this.value+'%'"></div>
-<div><label title="Auto follows the regulator temperature; Manual holds the duty below. Lost sensors and the last degrees before a ceiling still force 100%.">Fan 2 · VR header</label><div class="fanst" id="fan2st">--</div><select name="fmode1"><option value="0">Auto (follows chip and VR temp)</option><option value="1">Manual</option></select>
+<div><label title="Auto follows the regulator temperature; Manual holds the duty below. Lost sensors and the last degrees before a ceiling still force 100%.">Fan 2 · VR header</label><div class="fanst" id="fan2st">--</div><select name="fmode1"><option value="0">Auto (follows chip and VR temp)</option><option value="1">Manual</option><option value="2">Curve (below)</option></select>
 <label title="Fixed duty for this header while its mode is Manual.">Manual speed <span class="rv" id="fm1v"></span></label><input type="range" name="fman1" min="20" max="100" oninput="fm1v.textContent=this.value+'%'"></div></div>
+<div style="margin-top:12px"><label title="For a header set to Curve: the fan duty for the hottest chip temperature. Drag the points; double-click the line to add one (4 at most), double-click a point to remove it.">Fan curve <span class="rv" id="fcv"></span></label>
+<svg id="fcsvg" viewBox="0 0 300 150" style="width:100%;max-width:480px;height:auto;touch-action:none;background:var(--bg2,rgba(127,127,127,.06));border-radius:8px"></svg><input type="hidden" name="fcurve" id="fcurve"></div>
 <p class="note">A header counts as connected once its fan has been seen spinning. Manual fans still go to 100% if a sensor is lost or the chips get within 3 °C of the ceiling.</p></div>
 <div class="card"><h3>Advanced chip timing</h3><div class="row">
 <div><label title="How often the chips get fresh work. 0 is the board&#x27;s default. A new block always sends work at once, so this only matters between blocks; longer means fewer serial bursts, shorter gains nothing.">Job interval (ms)</label><input name="jobms" type="number" min="0" max="5000" step="10" id="jobms"></div>
@@ -499,6 +521,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="switch" style="margin-top:8px"><div><b>Rotate 180°</b><span>Flip the screen if the miner is mounted upside down.</span></div><input class="tg" type="checkbox" name="rot180"></div>
 <p class="note lcd">Buttons on the miner: short press = next/previous page, hold top = backlight, hold bottom = restart auto-tune.</p>
 <p class="note oled">The button on the miner: short press = next page, hold = screen off or on.</p></div>
+<label title="The language of this page. The miner's own screen stays in English.">Language (web page)</label><select id="langsel" onchange="setLang(this.value,true)"><option value="en">English</option><option value="de">Deutsch</option><option value="ro">Română</option><option value="es">Español</option><option value="fr">Français</option></select>
 <div class="btns"><button class="btn">Save screen settings</button></div></form>
 </section>
 
@@ -538,7 +561,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <section id="system">
 <div class="card mb"><h3>Live logs <span class="btns" style="margin:0"><input id="logf" placeholder="filter…" style="width:160px;padding:6px 10px">
  <button class="btn alt sm" id="logpause" onclick="logPaused=!logPaused;this.textContent=logPaused?'Resume':'Pause'">Pause</button>
- <button class="btn alt sm" onclick="logLines=[];renderLog()">Clear</button></span></h3>
+ <button class="btn alt sm" onclick="logLines=[];renderLog()">Clear</button><a class="btn alt sm" href="/api/support" download="axeforge-support.txt" title="One text file with the firmware, settings (no passwords or tokens), history, chip health and this log, for a bug report. Your Wi-Fi name and IP are in it.">Support file</a></span></h3>
  <div class="console" id="console"></div></div>
 <div class="card mb"><h3>History <span class="btns" style="margin:0"><button class="btn alt sm" type="button" onclick="clearInc()">Clear</button></span></h3>
 <p class="note" style="margin-top:0">Kept over restarts: how each boot came about (power cut, brownout, crash), faults and power cuts, watchdog restarts, pool drops and price pauses. The newest 24.</p>
@@ -548,6 +571,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <p class="note">Input voltage under load, every 5 minutes: the line is the average, the shading reaches down to the lowest second. The dashed line is 90 %: dips under it go into the History.</p></div>
 <div class="card"><h3>Chip health <span class="tag" id="hlst">--</span> <span class="btns" style="margin:0"><button class="btn alt sm" type="button" onclick="healthReset()">Relearn</button></span></h3>
 <div class="kv" id="hlt"></div>
+<div id="vfbox" style="display:none;margin-top:10px"><b style="font-size:13px">Learned voltage floors</b><div class="kv" id="vft"></div><div class="btns" style="margin-top:6px"><button class="btn alt sm" type="button" onclick="vfClear()">Forget them</button></div><p class="note">A clock where the chips stopped gets at least this voltage from then on, for that clock and anything faster.</p></div>
 <p class="note">Each chip's error rate, hour by hour. Its normal is learned over its first two days of mining; a chip that makes three times its usual errors over a day gets a notification.</p></div></div>
 <div class="grid g2">
 <div class="card"><h3>Device</h3><div class="kv">
@@ -558,8 +582,9 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <div class="drop" id="drop">Drop <b>axeforge.bin</b> here or click to choose<input type="file" id="file" accept=".bin" hidden></div>
 <div class="prog" id="prog"><i></i></div>
 <p class="note">Use the app image (axeforge.bin), not the factory image. Mining keeps running during the upload.</p>
-<div class="switch"><div><b>Install updates automatically</b><span>The miner checks GitHub for a new AxeForge release every 6 hours and installs it by itself, then restarts. Off: the dashboard tells you and you press Update now.</span></div><input class="tg" type="checkbox" id="autoupd" onchange="act('/api/settings',JSON.stringify({autoupdate:this.checked}))"></div>
+<div class="switch"><div><b>Install updates automatically</b><span>The miner checks for a new AxeForge release every 6 hours and installs it by itself, then restarts. Off: the dashboard tells you and you press Update now.</span></div><input class="tg" type="checkbox" id="autoupd" onchange="act('/api/settings',JSON.stringify({autoupdate:this.checked}))"></div>
 <div class="btns" style="margin:4px 0 10px"><button class="btn alt sm" type="button" onclick="act('/api/update','check')">Check for updates</button><button class="btn sm" type="button" id="updnow2" style="display:none" onclick="updNow()">Update now</button><span class="note" id="updmsg" style="margin:0"></span></div>
+<div class="row"><div><label title="Where the miner looks for new releases first. Empty uses the AxeForge site, with GitHub as the fallback. Releases must be signed with the AxeForge key either way.">Update address</label><input id="updurl" placeholder="https://anvil.hitech-gsm.ro/eduionita/AxeForge"></div><div style="align-self:end"><button class="btn alt sm" type="button" onclick="act('/api/settings',JSON.stringify({updurl:$('updurl').value.trim()}))">Save address</button></div></div>
 <div class="switch"><div><b>Roll back a bad update</b><span>If new firmware crashes at start-up twice, or is online but not mining 10 minutes after boot, the previous firmware starts again. It is kept once it has mined normally for 2 minutes.</span></div><input class="tg" type="checkbox" id="otaguard" onchange="act('/api/settings',JSON.stringify({otaguard:this.checked}))"></div>
 <div class="switch"><div><b>Quiet share logs (BitHalo mode)</b><span>Rate-limit "share accepted" UART0 logs to once every 30 s so ultra-low-difficulty pools don't spam logs or pulse BitHalo LEDs continuously.</span></div><input class="tg" type="checkbox" id="quietsh" onchange="act('/api/settings',JSON.stringify({quietShares:this.checked}))"></div>
 <div id="otabox" style="display:none"><p class="note">This firmware is still on probation.</p><div class="btns"><button class="btn alt sm" onclick="act('/api/ota/keep')">Keep this version</button></div></div></div>
@@ -638,7 +663,7 @@ function showUpd(html,tag,btns,force){const b=$('updban');let skip='';try{skip=l
 let updChecked=false;
 async function checkUpdate(cur){if(updChecked||!verNum(cur))return;updChecked=true;
  let r=null;try{r=JSON.parse(localStorage.getItem('af-upd')||'null')}catch(e){}
- if(!r||Date.now()-r.t>6*3600e3){try{const j=await rawFetch('https://api.github.com/repos/IsSasoriDev/AxeForge/releases/latest',{headers:{Accept:'application/vnd.github+json'}}).then(x=>x.ok?x.json():null);
+ if(!r||Date.now()-r.t>6*3600e3){try{const j=await rawFetch('https://anvil.hitech-gsm.ro/api/repos/eduionita/AxeForge/releases/latest',{headers:{Accept:'application/json'}}).then(x=>x.ok?x.json():null);
   if(!j||!j.tag_name)return;r={t:Date.now(),tag:j.tag_name};try{localStorage.setItem('af-upd',JSON.stringify(r))}catch(e){}}catch(e){return}}
  const nv=verNum(r.tag);if(nv&&verNewer(nv,verNum(cur)))showUpd(`<b>AxeForge ${esc(r.tag)} is out.</b> This miner runs v${esc(S.version)}.`,r.tag,false)}
 function updShow(S){const u=S.update||{};$('updmsg').textContent=u.msg||'';$('updnow2').style.display=u.newer&&u.state!='downloading'?'':'none';
@@ -711,7 +736,7 @@ dtvBH(document.documentElement.dataset.theme=='dtv');
 // AxeMobile corner card on the dashboard; the x hides it for this browser
 (()=>{const a=document.getElementById('axm');if(!a)return;try{if(localStorage.getItem('af-axm')==='0')a.classList.add('off')}catch(e){}
 a.querySelector('.x').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();a.classList.add('off');try{localStorage.setItem('af-axm','0')}catch(e){}})})();
-const SRC='https://github.com/IsSasoriDev/AxeForge';
+const SRC='https://anvil.hitech-gsm.ro/eduionita/AxeForge';
 function tab(t){cur=t;document.querySelectorAll('nav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t==t));
  document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id==t));$('title').textContent=titles[t];history.replaceState(null,'','#'+t);
  if(t=='display'){shot();drawCanvas()}if(t=='system'){pollLogs();pollSelftest();loadOtp();loadInc();loadPsu();loadHealth()}if(t=='swarm')loadSwarm();if(t=='pools')loadScores();if(t=='tuning')loadVf()}
@@ -745,7 +770,10 @@ async function loadHealth(){try{const h=await(await fetch('/api/health')).json()
  $('hlst').textContent=h.learning?`learning ${h.hours}/${h.learnHours} h`:h.drop?'hashrate low':'watching';$('hlst').style.color=h.drop?'var(--red)':'';
  const f=v=>v==null?'--':v.toFixed(2)+'%';
  $('hlt').innerHTML=h.chips.length?h.chips.map((c,i)=>{const bad=c.base!=null&&c.day!=null&&c.day>=1&&c.day>=c.base*3;
-  return `<div>Chip ${i+1}</div><div style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 120 22" preserveAspectRatio="none" style="width:120px;height:22px;flex:none">${spark(c.hours,120,22,0,Math.max(1,...c.hours.filter(x=>x!=null)),bad?'var(--red)':'var(--green)')}</svg><span${bad?' style="color:var(--red)"':''}>now ${f(c.now)} · day ${f(c.day)} · normal ${f(c.base)}</span></div>`}).join(''):'<div>--</div><div>no chips yet</div>'}catch(e){}}
+  return `<div>Chip ${i+1}</div><div style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 120 22" preserveAspectRatio="none" style="width:120px;height:22px;flex:none">${spark(c.hours,120,22,0,Math.max(1,...c.hours.filter(x=>x!=null)),bad?'var(--red)':'var(--green)')}</svg><span${bad||c.weak?' style="color:var(--red)"':''}>now ${f(c.now)} · day ${f(c.day)} · normal ${f(c.base)}${c.stopsWeek?` · stopped ${c.stopsWeek}× this week`:''}${c.weak?' · weak chip':''}</span></div>`}).join(''):'<div>--</div><div>no chips yet</div>';
+ const vp=(h.vfloor&&h.vfloor.points)||[];$('vfbox').style.display=vp.length?'':'none';
+ $('vft').innerHTML=vp.map(p=>`<div>${p.freq} MHz+</div><div>at least ${p.floor} mV (stopped at ${p.mv} mV${p.when?', '+new Date(p.when*1000).toLocaleDateString():''})</div>`).join('')}catch(e){}}
+async function vfClear(){if(!confirm('Forget the learned voltage floors? The tuner may try the voltages that failed before.'))return;await act('/api/vfloor/clear','{}');loadHealth()}
 async function healthReset(){if(!confirm("Forget each chip's normal and learn it again?"))return;await act('/api/health/reset','{}');loadHealth()}
 async function swAct(a){await act('/api/swarm',JSON.stringify({action:a}));setTimeout(loadSwarm,6000)}
 function swRestart(){if(confirm('Restart every other AxeForge miner in the list?'))swAct('restart')}
@@ -867,7 +895,7 @@ async function tick(){try{S=await (await fetch('/api/status')).json()}catch(e){r
  $('nip').textContent=S.ip||'--';$('ethrow').style.display=$('ethnote').style.display=$('ethonlyrow').style.display=S.eth?.present?'':'none';$('neth').textContent=S.eth?.up?'connected · '+S.eth.ip:'adapter fitted, no cable';$('hostin').placeholder=S.hostname?S.hostname+' (automatic)':'automatic';$('nrssi').innerHTML=S.rssi?wifiSig(S.rssi):'--';$('npmf').textContent=S.pmf===undefined?'--':S.pmf?'yes (802.11w)':'no, the router doesn\'t offer them';
  $('sboard').textContent=S.board||'--';$('sver').textContent='AxeForge '+S.version+(S.gitSha?' ('+S.gitSha+')':'')+(S.buildTime?' · '+S.buildTime:'');$('schips').textContent=S.chipsDetected+' × '+(S.asicModel||'BM1370');$('svin').textContent=S.vin.toFixed(2)+' V';
  const ps=S.psu;$('spsu').innerHTML=!ps||ps.level=='unknown'?'measuring…':`<span style="color:${ps.level=='ok'?'var(--green)':ps.level=='weak'?'var(--orange)':'var(--red)'}">${ps.level}</span> · ${ps.load.toFixed(2)} V at ${ps.watts.toFixed(0)} W (${ps.sag.toFixed(1)}% below ${ps.nominal} V)`+(ps.mohm>0?` · ~${ps.mohm.toFixed(0)} mΩ`:'');
- $('otabox').style.display=S.otaPending?'':'none';$('cwrow').style.display=S.asicCount>1?'':'none';priceLive(S.price);solarLive(S);{const q=$('quietst');q.textContent=S.quiet?'on now':document.querySelector('[name=quieton]').checked?'waiting':'off';q.style.color=S.quiet?'var(--cyan)':''}energyLive(S.energy);dustLive(S.dust);
+ $('otabox').style.display=S.otaPending?'':'none';$('cwrow').style.display=S.asicCount>1?'':'none';priceLive(S.price);solarLive(S);{const q=$('quietst');q.textContent=S.quiet?'on now':document.querySelector('[name=quieton]').checked?'waiting':'off';q.style.color=S.quiet?'var(--cyan)':''}energyLive(S.energy);dustLive(S.dust);newLive(S);
  $('svout').textContent=S.vout.toFixed(3)+' V · '+S.iout.toFixed(1)+' A';$('sfan2').textContent=S.fan2Rpm+' rpm';$('sheap').textContent=(S.freeHeap/1024|0)+' kB';$('sup').textContent=dur(S.uptime)+(S.resetReason?' (last reset: '+S.resetReason+')':'');
  if(S.resetCounts){const rc=S.resetCounts;$('sresets').textContent=`power ${rc.poweron} · brownout ${rc.brownout} · wdt ${rc.wdt} · panic ${rc.panic}`}
  if(navv!==S.ip+S.version){navv=S.ip+S.version;
@@ -934,7 +962,7 @@ async function loadCfg(){cfg=await (await fetch('/api/settings')).json();applyTh
  $('baprow').style.display=cfg.hasBap?'':'none';$('otaguard').checked=!!cfg.otaguard;$('autoupd').checked=!!cfg.autoupdate;$('chipworkers').checked=!!cfg.chipworkers;$('quietsh').checked=!!cfg.quietShares;
  if($('apitokst')){$('apitokst').textContent=cfg.apiTokenSet?'set':'off';$('apitok').value='';$('apitok').placeholder=cfg.apiTokenSet?'saved (hidden), enter new to replace':'enter new token'}
  {const pu=document.querySelector('[name=priceurl]');pu.value='';pu.placeholder=cfg.priceurlSet?'saved (hidden) · type to replace':'https://example.com/price.json'}$('chiprow').style.display=cfg.chipClock?'':'none';goalUi();priceUi();
- notifyForm();pagesFrom(cfg.pages);$('pauto').checked=!!cfg.poolauto;$('sproxy').checked=!!cfg.sproxy;if($('sproxyst'))$('sproxyst').textContent=cfg.sproxy?`(${cfg.sproxyClients||0} clients, ${cfg.sproxyShares||0} shares)`:'';{const su=document.querySelector('[name=solarurl]');su.value='';su.placeholder=cfg.solarurlSet?'saved (hidden) · type to replace':'http://192.168.1.50/status'}{const mp=document.querySelector('[name=mqttpass]');mp.value='';mp.placeholder=cfg.mqttpassSet?'saved (hidden)':''}}
+ notifyForm();pagesFrom(cfg.pages);schedFrom(cfg.sched);fcFrom(cfg.fcurve);plugUi();$('updurl').value=cfg.updurl||'';$('langsel').value=cfg.lang||'en';setLang(cfg.lang||'en');$('pauto').checked=!!cfg.poolauto;$('sproxy').checked=!!cfg.sproxy;if($('sproxyst'))$('sproxyst').textContent=cfg.sproxy?`(${cfg.sproxyClients||0} clients, ${cfg.sproxyShares||0} shares)`:'';{const su=document.querySelector('[name=solarurl]');su.value='';su.placeholder=cfg.solarurlSet?'saved (hidden) · type to replace':'http://192.168.1.50/status'}{const mp=document.querySelector('[name=mqttpass]');mp.value='';mp.placeholder=cfg.mqttpassSet?'saved (hidden)':''}}
 document.querySelectorAll('form[data-f]').forEach(f=>f.onsubmit=e=>{e.preventDefault();const d={};
  f.querySelectorAll('[name]').forEach(el=>{d[el.name]=el.type=='checkbox'?el.checked:(el.type=='range'||el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value});
  act('/api/settings',JSON.stringify(d)).then(loadCfg)});
@@ -1021,6 +1049,9 @@ function money(v,c){return v===undefined?'--':(c||'')+(v<10?v.toFixed(2):Math.ro
 function energyLive(e){if(!e)return;const c=e.currency;
  $('enfrom').textContent=e.priceFrom=='yours'?'your price':e.priceFrom=='market'?'market price':'no price set';
  $('entoday').textContent=e.kwhToday.toFixed(2)+' kWh'+(e.price!==undefined?' · '+money(e.costToday,c):'');
+ $('enweek').textContent=(e.kwhWeek||0).toFixed(2)+' kWh'+(e.price!==undefined?' · '+money(e.costWeek,c):'');
+ $('enmonth').textContent=(e.kwhMonth||0).toFixed(1)+' kWh'+(e.price!==undefined?' · '+money(e.costMonth,c):'');
+ if(e.measuredAt=='wall')$('enfrom').textContent+=' · wall plug';
  $('enday').textContent=e.costPerDay!==undefined?money(e.costPerDay,c):'--';
  $('ensince').textContent=e.since?new Date(e.since*1000).toLocaleDateString():'start';
  $('entotal').textContent=e.kwhTotal.toFixed(1)+' kWh'+(e.price!==undefined?' · '+money(e.costTotal,c):'');
@@ -1276,4 +1307,99 @@ async function loadVf(){try{const r=await (await fetch('/api/tuner/profile')).js
 loadCfg().then(()=>{tick();loadVf();startSse();const h=location.hash.slice(1);if(titles[h])tab(h)});loadPools();loadLayout();chart();loadDay();
 setInterval(()=>{if(!document.hidden&&cur=='dash')loadDay();if(!document.hidden&&cur=='pools')loadScores()},60000);
 let tickCnt=0;setInterval(()=>{if(!document.hidden&&(!sseOk||++tickCnt%5==0))tick()},2000);setInterval(()=>{if(!document.hidden)chart()},30000);
-</script></body></html>
+</script><script>
+/* ---------------- 1.6: smart plug, weekly schedule, fan curve, smart pools, swarm copy, block page, languages */
+function plugUi(){const t=+$('plugtype').value;$('plugprow').style.display=t==3?'':'none';$('plughl').textContent=t==3?'URL':'Address';
+ document.querySelector('[name=plughost]').placeholder=t==3?'http://192.168.1.60/status':'192.168.1.60'}
+// schedule: 168 letters, Monday 00:00 first
+const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];let sched='n'.repeat(168),sPaint='n',sDown=false;
+function schedDraw(){const g=$('sgrid');if(!g)return;if(!g.children.length){
+  let h='<div></div>'+[...Array(24)].map((_,i)=>`<div class="sh">${i%3?'':i}</div>`).join('');
+  DAYS.forEach((d,di)=>{h+=`<div class="sd">${d}</div>`+[...Array(24)].map((_,hr)=>`<div class="sc" data-i="${di*24+hr}" title="${d} ${String(hr).padStart(2,'0')}:00"></div>`).join('')});
+  g.innerHTML=h;
+  const paint=el=>{if(!el||!el.dataset||el.dataset.i===undefined)return;const i=+el.dataset.i;sched=sched.slice(0,i)+sPaint+sched.slice(i+1);el.dataset.v=sPaint;$('schedv').value=sched};
+  g.addEventListener('pointerdown',e=>{sDown=true;paint(e.target);e.preventDefault()});
+  g.addEventListener('pointermove',e=>{if(sDown)paint(document.elementFromPoint(e.clientX,e.clientY))});
+  addEventListener('pointerup',()=>sDown=false);
+  document.querySelectorAll('#spaint button').forEach(b=>b.onclick=()=>{sPaint=b.dataset.v;document.querySelectorAll('#spaint button').forEach(x=>x.classList.toggle('on',x==b))})}
+ g.querySelectorAll('.sc').forEach(c=>c.dataset.v=sched[+c.dataset.i]);$('schedv').value=sched}
+function schedFrom(v){sched=v&&v.length==168?v:'n'.repeat(168);schedDraw()}
+function schedFill(v){sched=v.repeat(168);schedDraw()}
+// fan curve: "t:p,..." up to 4 points, temperatures rising
+let fc=[[45,30],[55,45],[65,75],[72,100]],fcDrag=-1;
+const fcX=t=>30+(t-20)/75*260,fcY=p=>140-p/100*130,fcT=x=>Math.round(20+(x-30)/260*75),fcP=y=>Math.round((140-y)/130*100);
+function fcDraw(){const s=$('fcsvg');if(!s)return;let g='';
+ for(let t=20;t<=95;t+=15)g+=`<line x1="${fcX(t)}" x2="${fcX(t)}" y1="10" y2="140" stroke="var(--line)"/><text x="${fcX(t)}" y="149" font-size="8" fill="var(--dim)" text-anchor="middle">${t}°</text>`;
+ for(let p=0;p<=100;p+=25)g+=`<line x1="30" x2="290" y1="${fcY(p)}" y2="${fcY(p)}" stroke="var(--line)"/><text x="26" y="${fcY(p)+3}" font-size="8" fill="var(--dim)" text-anchor="end">${p}%</text>`;
+ const pts=[[20,fc[0][1]],...fc,[95,fc[fc.length-1][1]]];
+ g+=`<polyline fill="none" stroke="var(--cyan)" stroke-width="2" points="${pts.map(p=>fcX(p[0])+','+fcY(p[1])).join(' ')}"/>`;
+ g+=fc.map((p,i)=>`<circle data-i="${i}" cx="${fcX(p[0])}" cy="${fcY(p[1])}" r="7" fill="var(--orange)" stroke="var(--text)" stroke-width="1" style="cursor:grab"/>`).join('');
+ s.innerHTML=g;const v=fc.map(p=>p[0]+':'+p[1]).join(',');$('fcurve').value=v;$('fcv').textContent=fc.map(p=>p[0]+'°→'+p[1]+'%').join('  ')}
+function fcPt(e){const s=$('fcsvg'),r=s.getBoundingClientRect();return[(e.clientX-r.left)/r.width*300,(e.clientY-r.top)/r.height*150]}
+function fcFrom(v){const a=(v||'').split(',').map(x=>x.split(':').map(Number)).filter(x=>x.length==2&&x.every(n=>!isNaN(n)));if(a.length)fc=a;fcDraw();
+ const s=$('fcsvg');if(!s||s._on)return;s._on=1;
+ s.addEventListener('pointerdown',e=>{if(e.target.dataset.i!==undefined){fcDrag=+e.target.dataset.i;s.setPointerCapture(e.pointerId);e.preventDefault()}});
+ s.addEventListener('pointermove',e=>{if(fcDrag<0)return;const[x,y]=fcPt(e),lo=fcDrag?fc[fcDrag-1][0]+1:20,hi=fcDrag<fc.length-1?fc[fcDrag+1][0]-1:95;
+  fc[fcDrag]=[Math.min(hi,Math.max(lo,fcT(x))),Math.min(100,Math.max(10,fcP(y)))];fcDraw()});
+ s.addEventListener('pointerup',()=>fcDrag=-1);
+ s.addEventListener('dblclick',e=>{if(e.target.dataset.i!==undefined){if(fc.length>2){fc.splice(+e.target.dataset.i,1);fcDraw()}return}
+  if(fc.length>=4)return toast('4 points at most');const[x,y]=fcPt(e),t=Math.min(95,Math.max(20,fcT(x)));if(fc.some(p=>p[0]==t))return;
+  fc.push([t,Math.min(100,Math.max(10,fcP(y)))]);fc.sort((a,b)=>a[0]-b[0]);fcDraw()})}
+// swarm: copy settings
+async function swCopy(){const g=[...document.querySelectorAll('#swcopy input:checked')].map(x=>x.value);if(!g.length)return toast('Pick at least one group');
+ if(!confirm('Copy '+g.join(', ')+' from this miner to every other AxeForge miner in the list?'))return;
+ await act('/api/swarm',JSON.stringify({copy:g}));setTimeout(loadSwarm,6000)}
+// live bits from /api/status
+let blkSeen=null;
+function newLive(S){const pl=S.plug,ps=$('plugst');
+ if(pl&&ps){ps.textContent=!pl.on?'off':pl.watts!==undefined?pl.watts.toFixed(1)+' W':'no reading';ps.style.color=pl.on?(pl.watts!==undefined?'var(--green)':'var(--red)'):'';
+  $('pluginfo').textContent=!pl.on?'Use the plug\'s IP address. Shelly and Tasmota need no login for reading.':pl.error?pl.error:pl.watts!==undefined?`${pl.watts.toFixed(1)} W at the wall, read ${pl.age} s ago`+(pl.jth?` · ${pl.jth} J/TH at the wall`:'')+(S.power?` · the miner itself measures ${S.power.toFixed(1)} W`:''):'Waiting for the first reading...'}
+ const ss=$('schedst');if(ss){const on=document.querySelector('[name=schedon]').checked;ss.textContent=!on?'off':S.sched=='off'?'chips off now':S.sched=='eco'?'eco now':'normal now';ss.style.color=on&&S.sched!='normal'?'var(--cyan)':''}
+ const sm=$('psmartst');if(sm&&S.pools){const on=document.querySelector('[name=poolsmart]').checked;const av=S.pools.filter(p=>p.avoidS>0);
+  sm.textContent=!on?'off':av.length?av.length+' skipped':'watching';sm.style.color=on&&av.length?'var(--orange)':'';
+  $('psmartinfo').textContent=S.pools.map((p,i)=>!p.enabled?'':`Pool ${i+1}: ${p.rejRecentPct||0}% rejected lately, answers in ${p.answerMs||0} ms`+(p.avoidS>0?`, skipped for ${Math.ceil(p.avoidS/60)} min more`:'')).filter(x=>x).join(' · ')}
+ const pb=S.pool||{};if(pb.blocks!==undefined){let ack=null;try{ack=localStorage.getItem('af-blk')}catch(e){}
+  if(blkSeen!==null&&pb.blocks>blkSeen||pb.lastBlockHeight&&ack!==String(pb.lastBlockHeight))blockPage(pb.lastBlockHeight);blkSeen=pb.blocks}}
+function blockPage(h){if($('blkpage'))return;const d=document.createElement('div');d.id='blkpage';
+ d.innerHTML=`<div><div class="bp1">BLOCK FOUND!</div><div class="bp2">${h?'Height '+(+h).toLocaleString()+' · ':''}check your pool and your wallet.</div><div class="bp3">Click anywhere to close</div></div>`;
+ d.onclick=()=>{d.remove();try{localStorage.setItem('af-blk',String(h||''))}catch(e){}};document.body.appendChild(d)}
+// languages: the page only; the miner's screen stays in English
+const I18N={
+de:{'Dashboard':'Übersicht','Pools':'Pools','Tuning':'Tuning','Swarm':'Schwarm','Display':'Anzeige','Network':'Netzwerk','System':'System','Clock':'Uhr',
+ 'Mode':'Modus','Electricity price':'Strompreis','Quiet hours':'Ruhezeiten','Solar surplus':'Solarüberschuss','Heater mode':'Heizmodus','Cooling':'Kühlung','Smart plug':'Smarte Steckdose','Weekly schedule':'Wochenplan','Smart switching':'Intelligenter Wechsel',
+ 'Manual point / tuner start':'Manueller Punkt / Tuner-Start','Advanced chip timing':'Erweitertes Chip-Timing','Hard limits (compiled in)':'Feste Grenzen (einkompiliert)','Overclock':'Übertakten','Measured headroom':'Gemessene Reserve',
+ 'Live logs':'Live-Protokoll','History':'Verlauf','Chip health':'Chip-Zustand','Device':'Gerät','Firmware update':'Firmware-Update','Self-test':'Selbsttest','Notifications':'Benachrichtigungen','Backup':'Sicherung','Two-factor login':'Zwei-Faktor-Anmeldung',
+ 'Screen settings':'Bildschirmeinstellungen','Miners':'Miner','Miners online':'Miner online','Total hashrate':'Gesamt-Hashrate','Total power':'Gesamtleistung','Best difficulty':'Beste Schwierigkeit','Blocks':'Blöcke','Weather':'Wetter','This miner':'Dieser Miner','Auto-tune':'Auto-Tune','Heatsink':'Kühlkörper','ASIC temp':'ASIC-Temp.','VR temp':'VR-Temp.','Power':'Leistung','Fan':'Lüfter','Now mining':'Mint gerade','Power bill & odds':'Stromkosten & Chancen','Best shares':'Beste Shares','Solo payout check':'Solo-Auszahlungsprüfung',
+ 'Save tuning':'Tuning speichern','Save':'Speichern','Clear':'Leeren','Pause':'Pause','Relearn':'Neu lernen','Reboot miner':'Miner neu starten','Check for updates':'Nach Updates suchen','Update now':'Jetzt aktualisieren','Add miner':'Miner hinzufügen','Scan network':'Netzwerk scannen','Copy to the others':'Auf die anderen kopieren','Support file':'Support-Datei','Forget them':'Vergessen','Send test':'Test senden','Remove all':'Alle entfernen','Download settings':'Einstellungen herunterladen','Restore from file':'Aus Datei wiederherstellen','Save screen settings':'Bildschirmeinstellungen speichern','Save smart switching':'Wechsel speichern','Restart auto-tune search':'Auto-Tune-Suche neu starten','Save & reconnect':'Speichern & neu verbinden','Save payout check':'Prüfung speichern','Run self-test':'Selbsttest starten',
+ 'Today':'Heute','This week':'Diese Woche','This month':'Diesen Monat','Per day at this power':'Pro Tag bei dieser Leistung','Normal':'Normal','Eco':'Eco','Off':'Aus','Paint with:':'Malen mit:','Language (web page)':'Sprache (Webseite)','Update address':'Update-Adresse','Save address':'Adresse speichern','Learned voltage floors':'Gelernte Mindestspannungen','Plug':'Steckdose','Address':'Adresse'},
+ro:{'Dashboard':'Panou','Pools':'Pool-uri','Tuning':'Reglaj','Swarm':'Roi','Display':'Ecran','Network':'Rețea','System':'Sistem','Clock':'Ceas',
+ 'Mode':'Mod','Electricity price':'Prețul curentului','Quiet hours':'Ore de liniște','Solar surplus':'Surplus solar','Heater mode':'Mod încălzire','Cooling':'Răcire','Smart plug':'Priză inteligentă','Weekly schedule':'Program săptămânal','Smart switching':'Comutare inteligentă',
+ 'Manual point / tuner start':'Punct manual / start reglaj','Advanced chip timing':'Temporizare avansată','Hard limits (compiled in)':'Limite fixe (compilate)','Overclock':'Overclock','Measured headroom':'Rezervă măsurată',
+ 'Live logs':'Jurnal live','History':'Istoric','Chip health':'Sănătatea cipurilor','Device':'Dispozitiv','Firmware update':'Actualizare firmware','Self-test':'Autotest','Notifications':'Notificări','Backup':'Copie de rezervă','Two-factor login':'Autentificare în doi pași',
+ 'Screen settings':'Setări ecran','Miners':'Minere','Miners online':'Minere online','Total hashrate':'Hashrate total','Total power':'Putere totală','Best difficulty':'Cea mai bună dificultate','Blocks':'Blocuri','Weather':'Vreme','This miner':'Acest miner','Auto-tune':'Reglaj automat','Heatsink':'Radiator','ASIC temp':'Temp. ASIC','VR temp':'Temp. VR','Power':'Putere','Fan':'Ventilator','Now mining':'Minează acum','Power bill & odds':'Factura & șanse','Best shares':'Cele mai bune share-uri','Solo payout check':'Verificare plată solo',
+ 'Save tuning':'Salvează reglajul','Save':'Salvează','Clear':'Golește','Pause':'Pauză','Relearn':'Reînvață','Reboot miner':'Repornește minerul','Check for updates':'Caută actualizări','Update now':'Actualizează acum','Add miner':'Adaugă miner','Scan network':'Scanează rețeaua','Copy to the others':'Copiază la celelalte','Support file':'Fișier suport','Forget them':'Uită-le','Send test':'Trimite test','Remove all':'Șterge tot','Download settings':'Descarcă setările','Restore from file':'Restaurează din fișier','Save screen settings':'Salvează setările ecranului','Save smart switching':'Salvează comutarea','Restart auto-tune search':'Repornește căutarea','Save & reconnect':'Salvează și reconectează','Save payout check':'Salvează verificarea','Run self-test':'Pornește autotestul',
+ 'Today':'Azi','This week':'Săptămâna asta','This month':'Luna asta','Per day at this power':'Pe zi la această putere','Normal':'Normal','Eco':'Eco','Off':'Oprit','Paint with:':'Pictează cu:','Language (web page)':'Limba (pagina web)','Update address':'Adresă actualizări','Save address':'Salvează adresa','Learned voltage floors':'Tensiuni minime învățate','Plug':'Priză','Address':'Adresă'},
+es:{'Dashboard':'Panel','Pools':'Pools','Tuning':'Ajuste','Swarm':'Enjambre','Display':'Pantalla','Network':'Red','System':'Sistema','Clock':'Reloj',
+ 'Mode':'Modo','Electricity price':'Precio de la luz','Quiet hours':'Horas silenciosas','Solar surplus':'Excedente solar','Heater mode':'Modo calefactor','Cooling':'Refrigeración','Smart plug':'Enchufe inteligente','Weekly schedule':'Horario semanal','Smart switching':'Cambio inteligente',
+ 'Manual point / tuner start':'Punto manual / inicio del ajuste','Advanced chip timing':'Temporización avanzada','Hard limits (compiled in)':'Límites fijos (compilados)','Overclock':'Overclock','Measured headroom':'Margen medido',
+ 'Live logs':'Registro en vivo','History':'Historial','Chip health':'Salud de los chips','Device':'Dispositivo','Firmware update':'Actualizar firmware','Self-test':'Autoprueba','Notifications':'Notificaciones','Backup':'Copia de seguridad','Two-factor login':'Inicio en dos pasos',
+ 'Screen settings':'Ajustes de pantalla','Miners':'Mineros','Miners online':'Mineros en línea','Total hashrate':'Hashrate total','Total power':'Potencia total','Best difficulty':'Mejor dificultad','Blocks':'Bloques','Weather':'Tiempo','This miner':'Este minero','Auto-tune':'Autoajuste','Heatsink':'Disipador','ASIC temp':'Temp. ASIC','VR temp':'Temp. VR','Power':'Potencia','Fan':'Ventilador','Now mining':'Minando ahora','Power bill & odds':'Factura y probabilidades','Best shares':'Mejores shares','Solo payout check':'Comprobación de pago solo',
+ 'Save tuning':'Guardar ajuste','Save':'Guardar','Clear':'Borrar','Pause':'Pausa','Relearn':'Reaprender','Reboot miner':'Reiniciar minero','Check for updates':'Buscar actualizaciones','Update now':'Actualizar ahora','Add miner':'Añadir minero','Scan network':'Escanear red','Copy to the others':'Copiar a los demás','Support file':'Archivo de soporte','Forget them':'Olvidarlos','Send test':'Enviar prueba','Remove all':'Quitar todo','Download settings':'Descargar ajustes','Restore from file':'Restaurar desde archivo','Save screen settings':'Guardar ajustes de pantalla','Save smart switching':'Guardar cambio inteligente','Restart auto-tune search':'Reiniciar la búsqueda','Save & reconnect':'Guardar y reconectar','Save payout check':'Guardar comprobación','Run self-test':'Ejecutar autoprueba',
+ 'Today':'Hoy','This week':'Esta semana','This month':'Este mes','Per day at this power':'Por día a esta potencia','Normal':'Normal','Eco':'Eco','Off':'Apagado','Paint with:':'Pintar con:','Language (web page)':'Idioma (página web)','Update address':'Dirección de actualizaciones','Save address':'Guardar dirección','Learned voltage floors':'Voltajes mínimos aprendidos','Plug':'Enchufe','Address':'Dirección'},
+fr:{'Dashboard':'Tableau de bord','Pools':'Pools','Tuning':'Réglage','Swarm':'Essaim','Display':'Écran','Network':'Réseau','System':'Système','Clock':'Horloge',
+ 'Mode':'Mode','Electricity price':"Prix de l'électricité",'Quiet hours':'Heures calmes','Solar surplus':'Surplus solaire','Heater mode':'Mode chauffage','Cooling':'Refroidissement','Smart plug':'Prise connectée','Weekly schedule':'Planning hebdomadaire','Smart switching':'Bascule intelligente',
+ 'Manual point / tuner start':'Point manuel / départ du réglage','Advanced chip timing':'Cadencement avancé','Hard limits (compiled in)':'Limites fixes (compilées)','Overclock':'Overclock','Measured headroom':'Marge mesurée',
+ 'Live logs':'Journal en direct','History':'Historique','Chip health':'Santé des puces','Device':'Appareil','Firmware update':'Mise à jour du firmware','Self-test':'Autotest','Notifications':'Notifications','Backup':'Sauvegarde','Two-factor login':'Connexion à deux facteurs',
+ 'Screen settings':"Réglages de l'écran",'Miners':'Mineurs','Miners online':'Mineurs en ligne','Total hashrate':'Hashrate total','Total power':'Puissance totale','Best difficulty':'Meilleure difficulté','Blocks':'Blocs','Weather':'Météo','This miner':'Ce mineur','Auto-tune':'Réglage auto','Heatsink':'Dissipateur','ASIC temp':'Temp. ASIC','VR temp':'Temp. VR','Power':'Puissance','Fan':'Ventilateur','Now mining':'Mine actuellement','Power bill & odds':'Facture et chances','Best shares':'Meilleurs shares','Solo payout check':'Contrôle du paiement solo',
+ 'Save tuning':'Enregistrer le réglage','Save':'Enregistrer','Clear':'Effacer','Pause':'Pause','Relearn':'Réapprendre','Reboot miner':'Redémarrer le mineur','Check for updates':'Chercher des mises à jour','Update now':'Mettre à jour','Add miner':'Ajouter un mineur','Scan network':'Scanner le réseau','Copy to the others':'Copier vers les autres','Support file':'Fichier de support','Forget them':'Les oublier','Send test':'Envoyer un test','Remove all':'Tout supprimer','Download settings':'Télécharger les réglages','Restore from file':'Restaurer depuis un fichier','Save screen settings':"Enregistrer l'écran",'Save smart switching':'Enregistrer la bascule','Restart auto-tune search':'Relancer la recherche','Save & reconnect':'Enregistrer et reconnecter','Save payout check':'Enregistrer le contrôle','Run self-test':"Lancer l'autotest",
+ 'Today':"Aujourd'hui",'This week':'Cette semaine','This month':'Ce mois-ci','Per day at this power':'Par jour à cette puissance','Normal':'Normal','Eco':'Éco','Off':'Arrêt','Paint with:':'Peindre avec :','Language (web page)':'Langue (page web)','Update address':'Adresse des mises à jour','Save address':"Enregistrer l'adresse",'Learned voltage floors':'Tensions minimales apprises','Plug':'Prise','Address':'Adresse'}};
+const TITLES_EN=Object.assign({},titles);
+function setLang(l,save){const d=I18N[l]||{};document.documentElement.lang=l;
+ const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentNode&&/^(SCRIPT|STYLE|TEXTAREA)$/.test(n.parentNode.nodeName)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
+ for(let n;n=w.nextNode();){if(n._en===undefined){const k=n.nodeValue.trim();if(!k||!(k in I18N.de))continue;n._en=n.nodeValue}
+  const k=n._en.trim(),t=d[k];n.nodeValue=t?n._en.replace(k,t):n._en}
+ for(const k in TITLES_EN)titles[k]=d[TITLES_EN[k]]||TITLES_EN[k];if(typeof cur!='undefined'&&$('title'))$('title').textContent=titles[cur];
+ if(save)act('/api/settings',JSON.stringify({lang:l}))}
+
+</script>
+</body></html>

@@ -25,10 +25,14 @@
 #include "core/throttle.h"
 #include "net/mqtt.h"
 #include "net/solar.h"
+#include <math.h>
 #include "core/board.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
 #include "core/gates.h"
+#include "core/fancurve.h"
+#include "core/sched.h"
+#include "net/plug.h"
 #include "core/dust.h"
 #include "core/energy.h"
 #include "core/ota_guard.h"
@@ -56,6 +60,7 @@
 #include "core/selftest.h"
 #include "mining/stats.h"
 #include "net/ble_setup.h"
+#include "core/voltfloor.h"
 #include "net/eth.h"
 #include "net/notify.h"
 #include "net/otp.h"
@@ -194,7 +199,7 @@ static esp_err_t favicon_get(httpd_req_t *req)
     return httpd_resp_send(req, svg, sizeof(svg) - 1);
 }
 
-static esp_err_t status_get(httpd_req_t *req)
+static cJSON *status_json()
 {
     const MinerState &s = g_state;
     wifi_ap_record_t ap;
@@ -313,6 +318,14 @@ static esp_err_t status_get(httpd_req_t *req)
     }
     cJSON_AddItemToObject(r, "price", price::json());
     cJSON_AddItemToObject(r, "solar", solar::json());
+    {
+        cJSON *pj = plug::json();
+        const float ww = plug::watts();
+        // J/TH at the wall: what the miner really costs, power supply included
+        if (!isnan(ww) && s.hashrate_ghs > 1) cJSON_AddNumberToObject(pj, "jth", roundf(ww / (s.hashrate_ghs / 1000) * 10) / 10);
+        cJSON_AddItemToObject(r, "plug", pj);
+    }
+    cJSON_AddStringToObject(r, "sched", sched::now() == 'e' ? "eco" : sched::now() == 'o' ? "off" : "normal");
     cJSON_AddItemToObject(r, "mqtt", mqtt::json());
     {
         const uint8_t tp = throttle::pct();
@@ -353,6 +366,7 @@ static esp_err_t status_get(httpd_req_t *req)
     cJSON_AddNumberToObject(pool, "height", s.block_height);
     cJSON_AddNumberToObject(pool, "networkDiff", work::nbits_to_difficulty(s.network_nbits));
     cJSON_AddNumberToObject(pool, "blocks", s.blocks_found);
+    cJSON_AddNumberToObject(pool, "lastBlockHeight", s.last_block_height);
     cJSON_AddStringToObject(pool, "mode", settings::get().pool_mode == PoolMode::Failover ? "failover" : "split");
 
     cJSON *pl = cJSON_AddArrayToObject(r, "pools");
@@ -373,6 +387,9 @@ static esp_err_t status_get(httpd_req_t *req)
         cJSON_AddNumberToObject(o, "workPct", ps.work_pct);
         cJSON_AddNumberToObject(o, "jobs", ps.jobs);
         cJSON_AddNumberToObject(o, "pingMs", ps.ping_ms);
+        cJSON_AddNumberToObject(o, "rejRecentPct", ps.q_rej_pct);
+        cJSON_AddNumberToObject(o, "answerMs", ps.answer_ms);
+        cJSON_AddNumberToObject(o, "avoidS", ps.avoid_until_s > g_state.uptime_s ? ps.avoid_until_s - g_state.uptime_s : 0);
         cJSON_AddNumberToObject(o, "chipWorkers", ps.chip_workers);
         cJSON_AddNumberToObject(o, "lagMs", ps.lag_ms);
         cJSON_AddNumberToObject(o, "lagBlocks", ps.lag_blocks);
@@ -501,8 +518,10 @@ static esp_err_t status_get(httpd_req_t *req)
         cJSON_AddItemToArray(days, d);
     }
     cJSON_AddStringToObject(wx, "error", w.error);
-    return send_json(req, r);
+    return r;
 }
+
+static esp_err_t status_get(httpd_req_t *req) { return send_json(req, status_json()); }
 
 static esp_err_t history_get(httpd_req_t *req)
 {
@@ -536,7 +555,9 @@ static esp_err_t history_get(httpd_req_t *req)
     return r;
 }
 
-static esp_err_t settings_get(httpd_req_t *req)
+// Everything the Settings page shows. Secrets (passwords, tokens, URLs that may
+// carry a key) are never in it, only whether they are set.
+static cJSON *settings_json()
 {
     const Settings &c = settings::get();
     cJSON *r = cJSON_CreateObject();
@@ -645,6 +666,18 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "schedw", c.sched_power_w);
     cJSON_AddNumberToObject(r, "schedfan", c.sched_fan_max);
     cJSON_AddBoolToObject(r, "ethonly", c.eth_only);
+    cJSON_AddStringToObject(r, "updurl", c.update_url);
+    cJSON_AddBoolToObject(r, "plugon", c.plug_on);
+    cJSON_AddNumberToObject(r, "plugtype", c.plug_type);
+    cJSON_AddStringToObject(r, "plughost", c.plug_host);
+    cJSON_AddStringToObject(r, "plugpath", c.plug_path);
+    cJSON_AddStringToObject(r, "sched", c.sched);
+    cJSON_AddNumberToObject(r, "schedeco", c.sched_eco_pct);
+    cJSON_AddStringToObject(r, "fcurve", c.fan_curve);
+    cJSON_AddStringToObject(r, "lang", c.lang);
+    cJSON_AddBoolToObject(r, "poolsmart", c.pool_smart);
+    cJSON_AddNumberToObject(r, "poolrej", c.pool_rej_pct);
+    cJSON_AddNumberToObject(r, "poolslow", c.pool_slow_ms);
     cJSON *lim = cJSON_AddObjectToObject(r, "limits");
     cJSON_AddNumberToObject(lim, "minFreq", AF_MIN_FREQ_MHZ);
     cJSON_AddNumberToObject(lim, "maxFreq", gates::max_freq());
@@ -668,7 +701,12 @@ static esp_err_t settings_get(httpd_req_t *req)
     cJSON_AddNumberToObject(oc, "envMv", gates::env_mv());
     cJSON_AddNumberToObject(oc, "envPowerPct", gates::env_power_pct());
     cJSON_AddNumberToObject(oc, "maxPowerPct", gates::MAX_POWER_PCT);
-    return send_json(req, r);
+    return r;
+}
+
+static esp_err_t settings_get(httpd_req_t *req)
+{
+    return send_json(req, settings_json());
 }
 
 // "http(s)://host[...]": the mempool client appends "/api/..." to this.
@@ -856,8 +894,16 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.fan_c_p[2] = (uint8_t) get_int(j, "fcp2", c.fan_c_p[2], 10, 100);
     c.quiet_shares = get_bool(j, "quietShares", c.quiet_shares);
     c.chip_err_warn_pct = (uint8_t) get_int(j, "cerrWarn", c.chip_err_warn_pct, 0, 50);
-    c.fan_mode[0] = (uint8_t) get_int(j, "fmode0", c.fan_mode[0], 0, 1);
-    c.fan_mode[1] = (uint8_t) get_int(j, "fmode1", c.fan_mode[1], 0, 1);
+    c.fan_mode[0] = (uint8_t) get_int(j, "fmode0", c.fan_mode[0], 0, 2);
+    c.fan_mode[1] = (uint8_t) get_int(j, "fmode1", c.fan_mode[1], 0, 2);
+    {
+        char fc[sizeof(c.fan_curve)];
+        snprintf(fc, sizeof(fc), "%s", c.fan_curve);
+        if (copy_str(j, "fcurve", fc, sizeof(fc))) {
+            if (fancurve::valid(fc)) snprintf(c.fan_curve, sizeof(c.fan_curve), "%s", fc);
+            else ESP_LOGW(TAG, "fan curve '%s' ignored: up to 4 points like 50:30,65:80, temperatures rising", fc);
+        }
+    }
     c.fan_manual[0] = (uint8_t) get_int(j, "fman0", c.fan_manual[0], 20, 100);
     c.fan_manual[1] = (uint8_t) get_int(j, "fman1", c.fan_manual[1], 20, 100);
     c.tiles = (uint8_t) get_int(j, "tiles", c.tiles, 0, 1);
@@ -1010,6 +1056,56 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.stratum_proxy = get_bool(j, "sproxy", c.stratum_proxy);
     c.fleet_budget_w = (uint16_t) get_int(j, "fleetw", c.fleet_budget_w, 0, 20000);
     c.fleet_temp_c = (uint8_t) get_int(j, "fleetc", c.fleet_temp_c, 0, 90);
+    c.pool_smart = get_bool(j, "poolsmart", c.pool_smart);
+    c.pool_rej_pct = (uint8_t) get_int(j, "poolrej", c.pool_rej_pct, 2, 50);
+    c.pool_slow_ms = (uint16_t) get_int(j, "poolslow", c.pool_slow_ms, 500, 20000);
+    // update source: empty = the built-in list
+    {
+        char uu[sizeof(c.update_url)];
+        snprintf(uu, sizeof(uu), "%s", c.update_url);
+        if (copy_str(j, "updurl", uu, sizeof(uu))) {
+            size_t ul = strlen(uu);
+            while (ul && uu[ul - 1] == '/') uu[--ul] = 0;
+            if (!uu[0] || valid_base_url(uu)) snprintf(c.update_url, sizeof(c.update_url), "%s", uu);
+            else ESP_LOGW(TAG, "update address ignored: needs http:// or https:// and a host");
+        }
+    }
+    // smart plug
+    {
+        const bool was = c.plug_on;
+        c.plug_on = get_bool(j, "plugon", c.plug_on);
+        c.plug_type = (uint8_t) get_int(j, "plugtype", c.plug_type, 0, 3);
+        char ph[sizeof(c.plug_host)];
+        snprintf(ph, sizeof(ph), "%s", c.plug_host);
+        if (copy_str(j, "plughost", ph, sizeof(ph))) {
+            bool ok = true;
+            for (const char *p = ph; *p; p++) ok &= *p > ' ' && *p != '"' && *p != '<' && *p != '>' && *p != '\\';
+            if (ok) snprintf(c.plug_host, sizeof(c.plug_host), "%s", ph);
+        }
+        copy_str(j, "plugpath", c.plug_path, sizeof(c.plug_path));
+        if (was != c.plug_on || c.plug_on) plug::refresh_now();
+    }
+    // weekly schedule
+    c.sched_on = get_bool(j, "schedon", c.sched_on);
+    c.sched_eco_pct = (uint8_t) get_int(j, "schedeco", c.sched_eco_pct, 30, 100);
+    {
+        cJSON *sv = cJSON_GetObjectItem(j, "sched");
+        if (cJSON_IsString(sv)) {
+            bool ok = strlen(sv->valuestring) == 168;
+            for (const char *p = sv->valuestring; *p && ok; p++) ok = *p == 'n' || *p == 'e' || *p == 'o';
+            if (ok) snprintf(c.sched, sizeof(c.sched), "%s", sv->valuestring);
+            else ESP_LOGW(TAG, "schedule ignored: 168 letters n/e/o, Monday 00:00 first");
+        }
+    }
+    {
+        char lg[sizeof(c.lang)];
+        snprintf(lg, sizeof(lg), "%s", c.lang);
+        if (copy_str(j, "lang", lg, sizeof(lg))) {
+            static const char *const LANGS[] = {"en", "de", "ro", "es", "fr"};
+            for (const char *l : LANGS)
+                if (!strcmp(lg, l)) snprintf(c.lang, sizeof(c.lang), "%s", l);
+        }
+    }
     // Home Assistant (MQTT)
     bool mqtt_changed = false;
     {
@@ -1128,6 +1224,63 @@ static esp_err_t health_reset_post(httpd_req_t *req)
     return httpd_resp_sendstr(req, "Learning each chip's normal again over the next two days.");
 }
 
+// One text file with what a bug report needs: firmware, board, state, the
+// settings page (no secrets in it), pools without user names or passwords,
+// incidents, chip health and the recent log. Saved from the Logs page.
+static void send_part(httpd_req_t *req, const char *title, cJSON *j)
+{
+    char head[64];
+    snprintf(head, sizeof(head), "\n===== %s =====\n", title);
+    httpd_resp_send_chunk(req, head, HTTPD_RESP_USE_STRLEN);
+    if (!j) return;
+    char *t = cJSON_Print(j);
+    cJSON_Delete(j);
+    if (t) httpd_resp_send_chunk(req, t, HTTPD_RESP_USE_STRLEN);
+    free(t);
+}
+
+static esp_err_t support_get(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"axeforge-support.txt\"");
+    char head[200];
+    snprintf(head, sizeof(head), "AxeForge support file\nfirmware %s\nboard %s (%s)\nuptime %lu s\nreset %s\nlast emergency: %s\n",
+             esp_app_get_description()->version, AF_BOARD_NAME, AF_BOARD_ID, (unsigned long) g_state.uptime_s, g_state.reset_reason,
+             monitor::last_emergency());
+    httpd_resp_send_chunk(req, head, HTTPD_RESP_USE_STRLEN);
+    send_part(req, "status", status_json());
+    send_part(req, "settings", settings_json());
+    char *pools = settings::pools_to_json();
+    cJSON *pl = pools ? json_parse(pools) : nullptr;
+    free(pools);
+    cJSON *p;
+    if (pl) cJSON_ArrayForEach(p, pl)
+        {
+            cJSON_DeleteItemFromObject(p, "user");
+            cJSON_DeleteItemFromObject(p, "pass");
+        }
+    send_part(req, "pools", pl);
+    send_part(req, "incidents", incidents::json());
+    send_part(req, "health", health::json());
+    send_part(req, "energy", energy::json());
+    send_part(req, "log", nullptr);
+    const size_t max = 12 * 1024;
+    char *text = (char *) malloc(max);
+    if (text) {
+        logbuf::read(0, text, max);
+        httpd_resp_send_chunk(req, text, HTTPD_RESP_USE_STRLEN);
+        free(text);
+    }
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+static esp_err_t vfloor_clear_post(httpd_req_t *req)
+{
+    voltfloor::clear();
+    return httpd_resp_sendstr(req, "Voltage floors cleared. The tuner can try lower voltages again.");
+}
+
 static esp_err_t incidents_clear_post(httpd_req_t *req)
 {
     incidents::clear();
@@ -1229,7 +1382,7 @@ static esp_err_t update_post(httpd_req_t *req)
     int n = req->content_len > 0 ? httpd_req_recv(req, buf, sizeof(buf) - 1) : 0;
     if (n > 0 && strncmp(buf, "check", 5) == 0) {
         fwupdate::check_now();
-        return httpd_resp_sendstr(req, "Checking GitHub for a new release...");
+        return httpd_resp_sendstr(req, "Checking for a new release...");
     }
     if (!fwupdate::install_now())
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No newer release to install, or an update is already running.");
@@ -1435,7 +1588,51 @@ static esp_err_t swarm_get(httpd_req_t *req)
     return ESP_OK;
 }
 
-// {"add":"192.168.1.20"} | {"remove":"192.168.1.20"} | {"scan":true} | {"sync":"pools"|"display"|"all"} | {"ota_release":true}
+// {"add":"192.168.1.20"} | {"remove":"192.168.1.20"} | {"scan":true} | {"sync":"pools"|"display"|"all"} | {"ota_release":true} | {"copy":[...]}
+// Swarm "copy settings": the chosen groups of this miner's settings, sent to
+// every other AxeForge miner as one /api/settings POST. Clocks, voltages, pools,
+// Wi-Fi and anything secret stay put: they belong to each miner.
+static const struct {
+    const char *group;
+    const char *keys[10];
+} COPY_GROUPS[] = {
+    {"quiet", {"quieton", "quietfrom", "quietto", "quietclk", "quietfan", "quietscr"}},
+    {"schedule", {"schedon", "sched", "schedeco"}},
+    {"fan", {"fantgt", "fanmin", "fmode0", "fmode1", "fman0", "fman1", "fcurve"}},
+    {"energy", {"eprice", "currency", "priceon", "pricesrc", "pricezone", "pricemax", "pricepath"}},
+    {"tune", {"atune", "tgoal", "pcap"}},
+    {"pool", {"poolauto", "poolsmart", "poolrej", "poolslow"}},
+    {"notify", {"notify", "rephour"}},
+    {"display", {"theme", "tiles", "bright", "scroff", "rotate", "h24", "fahr", "city", "lang"}},
+};
+
+static bool copy_to_swarm(cJSON *groups)
+{
+    cJSON *all = settings_json();
+    cJSON *out = cJSON_CreateObject();
+    cJSON *g;
+    cJSON_ArrayForEach(g, groups)
+    {
+        if (!cJSON_IsString(g)) continue;
+        for (auto &cg : COPY_GROUPS) {
+            if (strcmp(cg.group, g->valuestring)) continue;
+            for (const char *k : cg.keys) {
+                if (!k) break;
+                cJSON *v = cJSON_GetObjectItem(all, k);
+                if (v && !cJSON_GetObjectItem(out, k)) cJSON_AddItemToObject(out, k, cJSON_Duplicate(v, true));
+            }
+        }
+    }
+    cJSON_Delete(all);
+    bool ok = false;
+    if (out->child) {
+        char *body = cJSON_PrintUnformatted(out);
+        ok = body && swarm::request_copy(body);
+        free(body);
+    }
+    cJSON_Delete(out);
+    return ok;
+}
 static esp_err_t swarm_post(httpd_req_t *req)
 {
     char *body = recv_body(req, 512);
@@ -1448,6 +1645,9 @@ static esp_err_t swarm_post(httpd_req_t *req)
         msg = swarm::add(v->valuestring) ? "Miner added." : "Not added: invalid address, duplicate or list full.";
     else if (cJSON_IsString(v = cJSON_GetObjectItem(j, "remove")))
         msg = swarm::remove(v->valuestring) ? "Miner removed." : "Not in the list.";
+    else if (cJSON_IsArray(v = cJSON_GetObjectItem(j, "copy")))
+        msg = copy_to_swarm(v) ? "Copying to the other AxeForge miners, answers below in a few seconds."
+                               : "Not sent: pick at least one group, or wait for the last action to finish.";
     else if (cJSON_IsString(v = cJSON_GetObjectItem(j, "action")))
         msg = swarm::request_action(v->valuestring) ? "Sent to the other AxeForge miners, answers below in a few seconds."
                                                     : "Not sent: unknown action, or one is still running.";
@@ -1962,7 +2162,7 @@ void start()
     httpd_handle_t h = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 44;
+    cfg.max_uri_handlers = 48;
     cfg.recv_wait_timeout = 15;
     cfg.send_wait_timeout = 10;
     cfg.max_open_sockets = 8;
@@ -2016,6 +2216,8 @@ void start()
         {"/api/health", HTTP_GET, health_get, NULL},
         {"/api/health/reset", HTTP_POST, health_reset_post, NULL},
         {"/api/psu", HTTP_GET, psu_get, NULL},
+        {"/api/support", HTTP_GET, support_get, NULL},
+        {"/api/vfloor/clear", HTTP_POST, vfloor_clear_post, NULL},
     };
     for (auto u : uris) {
         if (strncmp(u.uri, "/api/", 5) == 0) {

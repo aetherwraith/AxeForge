@@ -25,4 +25,6 @@ void flush();                  // the monitor task: writes a changed list to fla
 bool request_action(const char *action);
 // Fleet-wide coordinated power & thermal clock cap (100 = no limit).
 uint8_t fleet_clock_pct();
+// Posts this JSON (copied) to /api/settings on every online AxeForge miner.
+bool request_copy(const char *settings_json);
 }

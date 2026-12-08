@@ -23,9 +23,24 @@
 #include "net/netping.h"
 #include "net/wifi.h"
 
+#include "mbedtls/base64.h"
+#include "mbedtls/pk.h"
+#include "mbedtls/sha256.h"
+#include "net/release_key.h"
+
 static const char *TAG = "fwupdate";
 
-#define REPO "https://github.com/IsSasoriDev/AxeForge"
+// Where releases are looked for, in order: the user's own address if set, then
+// AxeForge's own site, then GitHub (the account there is restricted since
+// December 2026; it stays as the last resort). Each answers
+// <repo>/releases/latest with a redirect to .../tag/<tag>, and serves
+// <repo>/releases/download/<tag>/<file>.
+static const char *const SOURCES[] = {
+    "https://anvil.hitech-gsm.ro/eduionita/AxeForge",
+    "https://github.com/IsSasoriDev/AxeForge",
+};
+#define N_SOURCES (sizeof(SOURCES) / sizeof(SOURCES[0]))
+static char s_repo[112] = "";  // the source the last check found a release on
 #define CHECK_EVERY_S (6 * 3600)
 #define FIRST_CHECK_S 60    // after boot, once Wi-Fi and mining have settled
 #define CHUNK 4096
@@ -193,13 +208,15 @@ static esp_err_t on_event(esp_http_client_event_t *e)
     return ESP_OK;
 }
 
-// github.com/<repo>/releases/latest answers with a redirect to .../tag/<tag>: the
-// Location header is all that is needed, no API call, no JSON.
-static void do_check()
+// <repo>/releases/latest answers with a redirect to .../tag/<tag>: the Location
+// header is all that is needed, no API call, no JSON. "" when it doesn't answer.
+static void latest_tag(const char *repo, char *tag, size_t cap)
 {
-    s_info.state = State::Checking;
+    tag[0] = 0;
+    char url[136];
+    snprintf(url, sizeof(url), "%s/releases/latest", repo);
     esp_http_client_config_t cfg = {};
-    cfg.url = REPO "/releases/latest";
+    cfg.url = url;
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.timeout_ms = 10000;
     cfg.disable_auto_redirect = true;
@@ -210,24 +227,36 @@ static void do_check()
     cfg.event_handler = on_event;
     cfg.user_data = loc;
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    char tag[24] = "";
     if (c && esp_http_client_perform(c) == ESP_OK) {
         int st = esp_http_client_get_status_code(c);
         if ((st == 301 || st == 302) && loc[0]) {
             const char *t = strstr(loc, "/tag/");
             if (t) {
-                snprintf(tag, sizeof(tag), "%s", t + 5);
+                snprintf(tag, cap, "%s", t + 5);
                 tag[strcspn(tag, "/?#\r\n ")] = 0;
             }
         }
-        if (!tag[0]) ESP_LOGW(TAG, "release check: unexpected answer (HTTP %d)", st);
+        if (!tag[0]) ESP_LOGW(TAG, "release check at %s: unexpected answer (HTTP %d)", repo, st);
     } else {
-        ESP_LOGW(TAG, "release check: GitHub not reachable");
+        ESP_LOGW(TAG, "release check: %s not reachable", repo);
     }
     if (c) esp_http_client_cleanup(c);
+}
+
+static void do_check()
+{
+    s_info.state = State::Checking;
+    char tag[24] = "";
+    const char *own = settings::get().update_url;
+    for (int i = -1; i < (int) N_SOURCES && !tag[0]; i++) {
+        const char *repo = i < 0 ? own : SOURCES[i];
+        if (!repo[0]) continue;
+        latest_tag(repo, tag, sizeof(tag));
+        if (tag[0]) snprintf(s_repo, sizeof(s_repo), "%s", repo);
+    }
     if (!tag[0]) {
         portENTER_CRITICAL(&s_info_mux);
-        snprintf(s_info.msg, sizeof(s_info.msg), "Couldn't reach GitHub to check for updates");
+        snprintf(s_info.msg, sizeof(s_info.msg), "Couldn't reach the release site to check for updates");
         s_info.state = State::Idle;
         portEXIT_CRITICAL(&s_info_mux);
         return;
@@ -241,7 +270,64 @@ static void do_check()
     else snprintf(s_info.msg, sizeof(s_info.msg), "Up to date (latest release %s)", tag);
     s_info.state = State::Idle;
     portEXIT_CRITICAL(&s_info_mux);
-    ESP_LOGI(TAG, "latest release %s, running %s%s", tag, cur, newer ? ": update available" : "");
+    ESP_LOGI(TAG, "latest release %s, running %s%s (%s)", tag, cur, newer ? ": update available" : "", s_repo);
+}
+
+// A small file (the .sig), redirects followed. Returns its length, or -1.
+static int fetch_small(const char *url, uint8_t *out, int cap)
+{
+    esp_http_client_config_t cfg = {};
+    cfg.url = url;
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    cfg.timeout_ms = 15000;
+    cfg.buffer_size = 4096;
+    cfg.buffer_size_tx = 2048;
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return -1;
+    int st = 0, got = -1;
+    for (int hops = 0;; hops++) {
+        if (esp_http_client_open(c, 0) != ESP_OK) break;
+        esp_http_client_fetch_headers(c);
+        st = esp_http_client_get_status_code(c);
+        if ((st == 301 || st == 302 || st == 303 || st == 307 || st == 308) && hops < 5) {
+            esp_http_client_flush_response(c, NULL);
+            esp_http_client_set_redirection(c);
+            esp_http_client_close(c);
+            continue;
+        }
+        if (st == 200) {
+            got = 0;
+            int n;
+            while (got < cap && (n = esp_http_client_read(c, (char *) out + got, cap - got)) > 0) got += n;
+        }
+        break;
+    }
+    esp_http_client_cleanup(c);
+    return got;
+}
+
+// The release's <file>.sig (ECDSA P-256 over the file's SHA-256, DER, or the same
+// in base64) against the key built in. NULL when it verifies, else why not.
+static const char *check_signature(const char *sig_url, const uint8_t hash[32])
+{
+    uint8_t raw[160], der[128];
+    int n = fetch_small(sig_url, raw, sizeof(raw));
+    if (n <= 0) return "the release has no signature for this file";
+    size_t dlen = 0;
+    if (raw[0] == 0x30) {  // DER as written by sign_release.py
+        if (n > (int) sizeof(der)) return "the signature file is malformed";
+        memcpy(der, raw, n);
+        dlen = n;
+    } else {
+        while (n > 0 && (raw[n - 1] == '\n' || raw[n - 1] == '\r' || raw[n - 1] == ' ')) n--;
+        if (mbedtls_base64_decode(der, sizeof(der), &dlen, raw, n) != 0) return "the signature file is malformed";
+    }
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    int r = mbedtls_pk_parse_public_key(&pk, (const unsigned char *) RELEASE_PUBKEY_PEM, sizeof(RELEASE_PUBKEY_PEM));
+    if (r == 0) r = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, 32, der, dlen);
+    mbedtls_pk_free(&pk);
+    return r == 0 ? NULL : "the signature doesn't match: not installing it";
 }
 
 static void fail(const char *why)
@@ -256,9 +342,10 @@ static void fail(const char *why)
 
 static void do_install()
 {
-    char asset[48], url[160];
+    char asset[48], url[200];
     asset_name(asset, sizeof(asset));
-    snprintf(url, sizeof(url), REPO "/releases/download/%s/%s", s_info.latest, asset);
+    if (!s_repo[0]) return fail("no release site answered");
+    snprintf(url, sizeof(url), "%s/releases/download/%s/%s", s_repo, s_info.latest, asset);
     ESP_LOGW(TAG, "installing %s from %s", s_info.latest, url);
     s_info.state = State::Downloading;
     s_info.pct = 0;
@@ -280,7 +367,7 @@ static void do_install()
     for (int hops = 0;; hops++) {
         if (esp_http_client_open(c, 0) != ESP_OK) {
             esp_http_client_cleanup(c);
-            return fail("can't reach GitHub");
+            return fail("can't reach the release site");
         }
         len = esp_http_client_fetch_headers(c);
         st = esp_http_client_get_status_code(c);
@@ -295,7 +382,7 @@ static void do_install()
     if (st != 200) {
         esp_http_client_cleanup(c);
         char why[48];
-        snprintf(why, sizeof(why), "%s answered HTTP %d", st == 404 ? "no file for this board:" : "GitHub", st);
+        snprintf(why, sizeof(why), "%s answered HTTP %d", st == 404 ? "no file for this board:" : "the release site", st);
         return fail(why);
     }
 
@@ -315,6 +402,9 @@ static void do_install()
     }
     int64_t got = 0;
     bool ok = true;
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);
     while (true) {
         int n = esp_http_client_read(c, buf, CHUNK);
         if (n < 0) {
@@ -334,15 +424,29 @@ static void do_install()
             fail(w.error());
             break;
         }
+        mbedtls_sha256_update(&sha, (const unsigned char *) buf, n);
         got += n;
         if (len > 0) s_info.pct = (uint8_t) (got * 100 / len);
     }
     free(buf);
     esp_http_client_cleanup(c);
+    uint8_t hash[32];
+    mbedtls_sha256_finish(&sha, hash);
+    mbedtls_sha256_free(&sha);
     if (!ok) {
         w.abort();
         return;
     }
+    // checked before the new image is made the boot one: a file that isn't signed
+    // with the release key never runs (a web upload of a file you chose still can)
+    snprintf(s_info.msg, sizeof(s_info.msg), "Checking the signature of %s", s_info.latest);
+    char sig_url[208];
+    snprintf(sig_url, sizeof(sig_url), "%s.sig", url);
+    if (const char *bad = check_signature(sig_url, hash)) {
+        w.abort();
+        return fail(bad);
+    }
+    ESP_LOGI(TAG, "signature of %s verified", asset);
     if (!w.finish()) return fail(w.error());
 
     ota_guard::armed(w.partition());

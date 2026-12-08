@@ -2,6 +2,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "core/quiet.h"
+#include "core/sched.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/solar.h"
@@ -41,6 +42,8 @@ uint8_t pct()
     if (h < best) best = h, why = "Heater";
     const uint8_t f = swarm::fleet_clock_pct();
     if (f < best) best = f, why = "Fleet";
+    const uint8_t w = sched::clock_pct();
+    if (w < best) best = w, why = "Schedule";
     portENTER_CRITICAL(&s_mux);
     s_why = why;
     portEXIT_CRITICAL(&s_mux);

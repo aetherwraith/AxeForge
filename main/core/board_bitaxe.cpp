@@ -35,6 +35,7 @@
 #include "asic/bm13xx.h"
 #include "core/gates.h"
 #include "core/state.h"
+#include "core/voltfloor.h"
 #include "hw/ds4432u.h"
 #include "hw/i2c_bus.h"
 #include "hw/sensors.h"
@@ -196,7 +197,7 @@ Error power_up(uint16_t freq, uint16_t mv)
 {
     Guard g;
     freq = clamp_freq(freq);
-    mv = clamp_mv(mv);
+    mv = clamp_mv(voltfloor::lift(freq, mv));  // never below what this miner has shown it needs
 
     read_telemetry();
     if (!g_state.temp_ok || !g_state.vr_temp_ok) {

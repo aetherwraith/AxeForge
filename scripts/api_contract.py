@@ -37,8 +37,8 @@ SPEC = os.path.join(ROOT, "docs", "openapi.yaml")
 # What the check covers: (method, path, file, function). A GET entry compares the
 # 200 reply; a POST entry compares the keys the handler reads with requestBody.
 CHECKED = [
-    ("get", "/api/status", "main/net/web.cpp", "status_get"),
-    ("get", "/api/settings", "main/net/web.cpp", "settings_get"),
+    ("get", "/api/status", "main/net/web.cpp", "status_json"),
+    ("get", "/api/settings", "main/net/web.cpp", "settings_json"),
     ("post", "/api/settings", "main/net/web.cpp", "settings_post"),
     ("get", "/api/pools", "main/net/web.cpp", "pools_get"),
     ("get", "/api/swarm", "main/net/swarm.cpp", "to_json"),

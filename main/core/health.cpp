@@ -10,7 +10,9 @@
 #include "core/incidents.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "core/voltfloor.h"
 #include "net/notify.h"
+#include <time.h>
 
 static const char *TAG = "health";
 #define NS "af_health"
@@ -38,6 +40,32 @@ static int s_min_n = 0;
 static int s_since_check_h = 0;
 static bool s_drop = false;
 static int s_low_min = 0, s_ok_min = 0;
+
+// When each chip last stopped hashing (unix time; uptime-based when the clock
+// isn't set, flagged by the top bit), kept in flash for the weak-chip warning.
+#define STOPS 6
+#define WEAK_STOPS 2              // this many stops ...
+#define WEAK_WINDOW_S (7 * 86400) // ... within a week
+static struct {
+    uint32_t magic;
+    uint32_t t[AF_NUM_ASICS][STOPS];
+} s_stops;
+#define STOPS_MAGIC 0x53544f50
+
+static uint32_t now_s()
+{
+    time_t t = time(NULL);
+    return t > 1700000000 ? (uint32_t) t : 0;
+}
+
+static int stops_in_week(int i)
+{
+    const uint32_t now = now_s();
+    int n = 0;
+    for (uint32_t t : s_stops.t[i])
+        if (t && (!now || now - t < WEAK_WINDOW_S)) n++;
+    return n;
+}
 
 static float chip_err_pct(int i)
 {
@@ -140,6 +168,37 @@ void load()
     }
     for (auto &row : s_hourly)
         for (float &v : row) v = NAN;
+    size_t sl = sizeof(s_stops);
+    bool sok = false;
+    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
+        sok = nvs_get_blob(h, "stops", &s_stops, &sl) == ESP_OK && sl == sizeof(s_stops) && s_stops.magic == STOPS_MAGIC;
+        nvs_close(h);
+    }
+    if (!sok) {
+        memset(&s_stops, 0, sizeof(s_stops));
+        s_stops.magic = STOPS_MAGIC;
+    }
+}
+
+void chip_stopped(int i, uint16_t freq, uint16_t mv)
+{
+    if (i < 0 || i >= AF_NUM_ASICS) return;
+    uint32_t *t = s_stops.t[i];
+    memmove(t + 1, t, (STOPS - 1) * sizeof(*t));
+    const uint32_t now = now_s();
+    t[0] = now ? now : 1;  // no clock: still counts, just not by date
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, "stops", &s_stops, sizeof(s_stops));
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    const int n = stops_in_week(i);
+    if (n < WEAK_STOPS) return;
+    ESP_LOGW(TAG, "chip %d stopped %d times this week (last at %u MHz / %u mV): it may be getting weak", i + 1, n, freq, mv);
+    incidents::add(incidents::Fault, "Chip %d stopped %d times this week: may be getting weak", i + 1, n);
+    notify::post(NOTIFY_FAULT, "chip %d has stopped hashing %d times this week, the last at %u MHz / %u mV. It may be getting weak: a little more voltage or a lower clock keeps it going.",
+                 i + 1, n, freq, mv);
 }
 
 void tick_minute()
@@ -169,6 +228,14 @@ void reset()
     s_base.version = 1;
     s_since_check_h = 0;
     save();
+    memset(&s_stops, 0, sizeof(s_stops));
+    s_stops.magic = STOPS_MAGIC;
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, "stops", &s_stops, sizeof(s_stops));
+        nvs_commit(h);
+        nvs_close(h);
+    }
 }
 
 cJSON *json()
@@ -186,10 +253,14 @@ cJSON *json()
         cJSON_AddItemToObject(o, "base", num(base_pct(i)));
         cJSON_AddItemToObject(o, "day", num(day_pct(i)));
         cJSON_AddItemToObject(o, "now", num(chip_err_pct(i)));
+        const int st = stops_in_week(i);
+        cJSON_AddNumberToObject(o, "stopsWeek", st);
+        cJSON_AddBoolToObject(o, "weak", st >= WEAK_STOPS);
         cJSON *hs = cJSON_AddArrayToObject(o, "hours");
         for (int k = 0; k < s_n; k++) cJSON_AddItemToArray(hs, num(s_hourly[i][(s_head - s_n + k + HOURS) % HOURS]));
         cJSON_AddItemToArray(a, o);
     }
+    cJSON_AddItemToObject(r, "vfloor", voltfloor::json());
     return r;
 }
 

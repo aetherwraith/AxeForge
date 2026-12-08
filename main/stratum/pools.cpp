@@ -238,7 +238,20 @@ static void on_share_result(Pool &p, bool ok, const char *err)
 {
     p.unanswered_s = 0;
     PoolState &ps = g_state.pools[p.idx];
-    if (p.submit_t_us) ps.ping_ms = (uint32_t) ((esp_timer_get_time() - p.submit_t_us) / 1000);
+    if (ps.q_reset) {
+        ps.q_bits = 0;
+        ps.q_n = ps.q_rej_pct = ps.answer_n = 0;
+        ps.answer_ms = 0;
+        ps.q_reset = false;
+    }
+    if (p.submit_t_us) {
+        ps.ping_ms = (uint32_t) ((esp_timer_get_time() - p.submit_t_us) / 1000);
+        ps.answer_ms = ps.answer_n ? (ps.answer_ms * 7 + ps.ping_ms) / 8 : ps.ping_ms;
+        if (ps.answer_n < 255) ps.answer_n++;
+    }
+    ps.q_bits = ((ps.q_bits << 1) | (ok ? 0 : 1)) & ((1ULL << 50) - 1);
+    if (ps.q_n < 50) ps.q_n++;
+    ps.q_rej_pct = (uint8_t) (__builtin_popcountll(ps.q_bits) * 100 / ps.q_n);
     if (ok) {
         ps.consec_rej = 0;
         ps.demote_until_s = 0;

@@ -12,12 +12,15 @@
 #include "core/board_config.h"
 #include "core/dust.h"
 #include "core/energy.h"
+#include "core/fancurve.h"
 #include "core/incidents.h"
 #include "core/ota_guard.h"
 #include "core/psu.h"
 #include "core/quiet.h"
 #include "core/health.h"
 #include "core/report.h"
+#include "core/sched.h"
+#include "core/voltfloor.h"
 #include "core/settings.h"
 #include "core/tuner.h"
 #include "core/state.h"
@@ -95,6 +98,8 @@ static RTC_NOINIT_ATTR struct {
 } s_note;
 
 static void emergency(SysStatus status, const char *why);
+// the clock and voltage running when the last power cut came: a retry never starts above it
+static uint16_t s_cut_freq = 0, s_cut_mv = 0;
 
 // The watchdog's answer to a silent chain (the "flatline", see miner.cpp): power
 // the chips down and up again at the same clock and voltage, as a restart does,
@@ -147,6 +152,10 @@ static void emergency(SysStatus status, const char *why)
     s_note.magic = EMERGENCY_NOTE_MAGIC;
     ESP_LOGE(TAG, "readings: %s", s_note.text);
     board::log_regulator(why);
+    if (board::is_powered()) {
+        s_cut_freq = board::freq_mhz();
+        s_cut_mv = board::core_mv();
+    }
     miner::pause(true);
     board::shutdown();
     g_state.status = status;
@@ -270,6 +279,14 @@ static void monitor_task(void *)
             // lost sensors and the last few degrees before a ceiling always mean 100 %
             for (int i = 0; i < 2; i++)
                 if (cfg.fan_mode[i] == 1) duty[i] = sensors_ok ? cfg.fan_manual[i] : 100;
+            // a curve follows the hottest chip; the VR header keeps its own loop's
+            // duty when that asks for more
+            for (int i = 0; i < 2; i++) {
+                if (cfg.fan_mode[i] != 2) continue;
+                float c = sensors_ok && g_state.temp_ok ? fancurve::duty(cfg.fan_curve, g_state.chip_temp_max) : 100;
+                if (isnan(c)) continue;  // unreadable curve: the temperature loop stays
+                duty[i] = i == 1 && v > c ? v : c;
+            }
             bool night = settings::night_active();
             if (night && cfg.sched_fan_max > 0 && sensors_ok) {
                 for (int i = 0; i < 2; i++)
@@ -300,6 +317,10 @@ static void monitor_task(void *)
             if (g_state.chip_stall) {
                 // 1-based, like the ASIC numbers on the screen and in the web UI
                 snprintf(why, sizeof(why), "ASIC %d stopped hashing", g_state.chip_stall);
+                // the point it stopped at becomes this miner's voltage floor, and the
+                // chip's stops are counted for the weak-chip warning
+                voltfloor::note_failure(board::freq_mhz(), board::core_mv());
+                health::chip_stopped(g_state.chip_stall - 1, board::freq_mhz(), board::core_mv());
                 g_state.chip_stall = 0;
                 emergency(SysStatus::Fault, why);
                 continue;
@@ -413,19 +434,19 @@ static void monitor_task(void *)
                     continue;
                 }
             }
-            bool sched_pause = settings::night_active() && cfg.sched_power_w == 0;
+            bool sched_pause = (settings::night_active() && cfg.sched_power_w == 0) || sched::want_pause();
             if ((price::want_pause() || purifier::want_off() || solar::want_pause() || sched_pause) &&
                 g_state.status != SysStatus::Overheat &&
                 g_state.status != SysStatus::Fault) {
                 if (purifier::want_off()) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
                 else if (price::want_pause()) ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
                 else if (solar::want_pause()) ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
-                else ESP_LOGW(TAG, "night schedule: chips off until it ends");
+                else ESP_LOGW(TAG, "schedule: chips off until it ends");
                 if (purifier::want_off() || price::want_pause() || (!solar::want_pause() && sched_pause))
                     incidents::add(incidents::Pause, "%s",
                                    purifier::want_off() ? "Chips off: purifier switched off"
                                    : price::want_pause() ? "Chips off: electricity price above the limit"
-                                                         : "Chips off: night schedule");
+                                                         : "Chips off: schedule");
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
@@ -456,10 +477,11 @@ static void monitor_task(void *)
             g_state.status = wifi::in_setup_mode() ? SysStatus::SetupAP : SysStatus::Paused;
             if (resume_wait > 0) {
                 resume_wait--;
-            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause() && !(settings::night_active() && cfg.sched_power_w == 0)) {
+            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause() &&
+                       !(settings::night_active() && cfg.sched_power_w == 0) && !sched::want_pause()) {
                 uint16_t f = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.autotune && cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
-                ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "electricity price back under the limit", f);
+                ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "pause over (price, solar or schedule)", f);
                 board::Error e = board::power_up(f, mv);
                 snprintf(g_state.fault, sizeof(g_state.fault), "%s", e == board::Error::None ? "" : board::error_text(e));
                 if (e == board::Error::None) {
@@ -521,6 +543,15 @@ static void monitor_task(void *)
                 ESP_LOGW(TAG, "retrying after fault (%d/%d)", fault_retries, MAX_FAULT_RETRIES);
                 uint16_t f = cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
+                // A search runs below the saved start point (it starts at stock): a chip
+                // that stopped at 600 MHz / 1150 mV was brought back at 700 MHz / 1280 mV
+                // and the chain came up short (a NerdQaxe++ rev6.1). Back down from the
+                // clock that failed, not from a higher one, and keep the higher of the
+                // two voltages: that chip had stopped for want of voltage.
+                if (s_cut_freq && f > s_cut_freq) {
+                    f = s_cut_freq;
+                    if (s_cut_mv > mv) mv = s_cut_mv;
+                }
                 uint16_t lower = board::clamp_freq(f - RECOVERY_FREQ_DROP);
                 // The saved point itself may be what fails (#89: 0 chips at 450 MHz /
                 // 1.2 V on a Naja Duo, on every boot). From the second retry on, use

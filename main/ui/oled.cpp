@@ -36,6 +36,7 @@ static uint8_t s_fb[W * H / 8];
 static volatile int s_page = 0;
 static volatile int s_page_delta = 0;
 static bool s_on = true;
+static bool s_panel_on = true;
 static bool s_ok = false;
 static bool s_flip = false;
 static bool s_asleep = false;
@@ -93,10 +94,18 @@ static void panel_contrast(uint8_t pct)
     cmd(c, 2);
 }
 
-static void panel_power(bool on)
+static bool panel_power(bool on)
 {
     uint8_t c = on ? 0xAF : 0xAE;
-    cmd(&c, 1);
+    for (int i = 0; i < 3; i++) {
+        if (cmd(&c, 1)) {
+            s_panel_on = on;
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    ESP_LOGW(TAG, "panel_power(%d) failed", on);
+    return false;
 }
 
 // Find this miner: the panel inverts on and off, lit even if it was switched off
@@ -390,10 +399,15 @@ static void oled_task(void *)
             s_page_delta = 0;
             since_draw = 1000;
         }
-        if (since_draw >= 1000 && s_on) {
-            since_draw = 0;
-            render();
-            flush();
+        if (since_draw >= 1000) {
+            if (s_panel_on != s_on && !identify::active()) panel_power(s_on);
+            if (s_on) {
+                since_draw = 0;
+                render();
+                flush();
+            } else {
+                since_draw = 0;
+            }
         }
     }
 }

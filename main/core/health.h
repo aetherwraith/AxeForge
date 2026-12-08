@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 #include "cJSON.h"
 
 // Two slow watchers, once a minute from the monitor task:
@@ -14,7 +15,10 @@
 namespace health {
 void load();         // at boot, after settings
 void tick_minute();  // monitor task (writes flash rarely: internal stack only)
-void reset();        // forget the learned normal (after replacing a chip, say)
+void reset();        // forget the learned normal and the chip stops (after replacing a chip, say)
+// Weak chip: a chip that stops hashing twice within a week is named in a
+// notification and the History (monitor task: writes flash).
+void chip_stopped(int chip, uint16_t freq_mhz, uint16_t mv);
 // {"learning":bool,"hours":n,"chips":[{"base":%,"day":%,"hours":[% x up to 72]}],"drop":bool}
 cJSON *json();
 }
