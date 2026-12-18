@@ -259,8 +259,17 @@ static void render()
         snprintf(a, sizeof(a), "Fan %u%% %urpm", s.fan_pct, s.fan_rpm[0]);
         text(sm, 0, 24, a);
         break;
-    case PAGE_POOL:
-        snprintf(a, sizeof(a), "%.16s", s.pool_connected ? s.pool_host : "pool: offline");
+    case PAGE_POOL: {
+        const char *host = "pool: offline";
+        if (s.pool_connected) {
+            int pi = s.tmpl.valid && s.tmpl.pool < AF_MAX_POOLS ? s.tmpl.pool : 0;
+            if (s.pools[pi].host[0]) host = s.pools[pi].host;
+            else {
+                for (int i = 0; i < AF_MAX_POOLS; i++)
+                    if (s.pools[i].connected && s.pools[i].host[0]) { host = s.pools[i].host; break; }
+            }
+        }
+        snprintf(a, sizeof(a), "%.16s", host);
         text(sm, 0, 0, a);
         snprintf(a, sizeof(a), "A %lu  R %lu", (unsigned long) s.shares_accepted, (unsigned long) s.shares_rejected);
         text(sm, 0, 8, a);
@@ -271,6 +280,7 @@ static void render()
         snprintf(a, sizeof(a), "Sess %s", b);
         text(sm, 0, 24, a);
         break;
+    }
     case PAGE_NET: {
         text(sm, 0, 0, "AxeForge", 1);
         text(sm, 0, 8, s.ip[0] ? s.ip : "no network", 1);

@@ -582,22 +582,23 @@ int sv2_noise_recv(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
 
     // Receive and decrypt payload: one MAC per chunk of up to 65535 bytes
     int enc_len = (int)sv2_noise_payload_ct_len(hdr.msg_length);
-    uint8_t *enc_payload = SV2_SCRATCH_MALLOC(enc_len);
+    uint8_t stack_buf[256];
+    uint8_t *enc_payload = (enc_len <= (int)sizeof(stack_buf)) ? stack_buf : SV2_SCRATCH_MALLOC(enc_len);
     if (!enc_payload) return -1;
 
     if (noise_recv_exact(transport, enc_payload, enc_len) != 0) {
-        free(enc_payload);
+        if (enc_payload != stack_buf) free(enc_payload);
         return -1;
     }
 
     if (sv2_noise_open_payload(ctx->recv_key, &ctx->recv_nonce,
                                enc_payload, hdr.msg_length, payload_out) != 0) {
         ESP_LOGE(TAG, "Failed to decrypt payload");
-        free(enc_payload);
+        if (enc_payload != stack_buf) free(enc_payload);
         return -1;
     }
 
-    free(enc_payload);
+    if (enc_payload != stack_buf) free(enc_payload);
     *payload_len_out = hdr.msg_length;
     return 0;
 }

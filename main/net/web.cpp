@@ -25,7 +25,6 @@
 #include "core/throttle.h"
 #include "net/mqtt.h"
 #include "net/solar.h"
-#include <math.h>
 #include "core/board.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
@@ -40,7 +39,6 @@
 #include "core/psu.h"
 #include "core/settings.h"
 #include "core/state.h"
-#include "core/throttle.h"
 #include "core/tuner.h"
 #include "hw/purifier.h"
 #include "mining/miner.h"
@@ -530,7 +528,7 @@ static esp_err_t history_get(httpd_req_t *req)
     if (!b) b = (char *) malloc(cap);
     if (!b) return httpd_resp_send_500(req);
     size_t n = 0;
-#define HADD(...) n += snprintf(b + n, n < cap ? cap - n : 0, __VA_ARGS__)
+#define HADD(...) buf_printf(b, cap, n, __VA_ARGS__)
     HADD("{\"step\":30,\"hashrate\":[");
     for (int i = 0; i < AF_HISTORY_LEN; i++) {
         int k = (g_state.history_head + i) % AF_HISTORY_LEN;
@@ -619,13 +617,6 @@ static cJSON *settings_json()
     cJSON_AddNumberToObject(r, "tchipc", c.tuner_chip_c);
     cJSON_AddNumberToObject(r, "tvrc", c.tuner_vr_c);
     cJSON_AddNumberToObject(r, "fanmin", c.fan_min_pct);
-    cJSON_AddBoolToObject(r, "fancurve", c.fan_curve_on);
-    cJSON_AddNumberToObject(r, "fct0", c.fan_c_t[0]);
-    cJSON_AddNumberToObject(r, "fct1", c.fan_c_t[1]);
-    cJSON_AddNumberToObject(r, "fct2", c.fan_c_t[2]);
-    cJSON_AddNumberToObject(r, "fcp0", c.fan_c_p[0]);
-    cJSON_AddNumberToObject(r, "fcp1", c.fan_c_p[1]);
-    cJSON_AddNumberToObject(r, "fcp2", c.fan_c_p[2]);
     cJSON_AddBoolToObject(r, "quietShares", c.quiet_shares);
     cJSON_AddNumberToObject(r, "cerrWarn", c.chip_err_warn_pct);
     cJSON_AddNumberToObject(r, "fmode0", c.fan_mode[0]);
@@ -660,11 +651,6 @@ static cJSON *settings_json()
     cJSON_AddBoolToObject(r, "blesetup", c.ble_setup);
     cJSON_AddBoolToObject(r, "hasEth", HAS_ETH);
     cJSON_AddBoolToObject(r, "apiTokenSet", c.api_token[0] != 0);
-    cJSON_AddBoolToObject(r, "nighton", c.night_on);
-    cJSON_AddNumberToObject(r, "schedsh", c.sched_start_h);
-    cJSON_AddNumberToObject(r, "schedend", c.sched_end_h);
-    cJSON_AddNumberToObject(r, "schedw", c.sched_power_w);
-    cJSON_AddNumberToObject(r, "schedfan", c.sched_fan_max);
     cJSON_AddBoolToObject(r, "ethonly", c.eth_only);
     cJSON_AddStringToObject(r, "updurl", c.update_url);
     cJSON_AddBoolToObject(r, "plugon", c.plug_on);
@@ -886,13 +872,6 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.tuner_vr_c = (uint8_t) tvr;
     c.fan_target_c = (uint8_t) get_int(j, "fantgt", c.fan_target_c, 40, 70);
     c.fan_min_pct = (uint8_t) get_int(j, "fanmin", c.fan_min_pct, 10, 100);
-    c.fan_curve_on = get_bool(j, "fancurve", c.fan_curve_on);
-    c.fan_c_t[0] = (uint8_t) get_int(j, "fct0", c.fan_c_t[0], 30, 75);
-    c.fan_c_t[1] = (uint8_t) get_int(j, "fct1", c.fan_c_t[1], 30, 75);
-    c.fan_c_t[2] = (uint8_t) get_int(j, "fct2", c.fan_c_t[2], 30, 75);
-    c.fan_c_p[0] = (uint8_t) get_int(j, "fcp0", c.fan_c_p[0], 10, 100);
-    c.fan_c_p[1] = (uint8_t) get_int(j, "fcp1", c.fan_c_p[1], 10, 100);
-    c.fan_c_p[2] = (uint8_t) get_int(j, "fcp2", c.fan_c_p[2], 10, 100);
     c.quiet_shares = get_bool(j, "quietShares", c.quiet_shares);
     c.chip_err_warn_pct = (uint8_t) get_int(j, "cerrWarn", c.chip_err_warn_pct, 0, 50);
     c.fan_mode[0] = (uint8_t) get_int(j, "fmode0", c.fan_mode[0], 0, 2);
@@ -999,12 +978,6 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.eth_only = get_bool(j, "ethonly", c.eth_only);
     c.ota_guard = get_bool(j, "otaguard", c.ota_guard);
     c.auto_update = get_bool(j, "autoupdate", c.auto_update);
-
-    c.night_on = get_bool(j, "nighton", c.night_on);
-    c.sched_start_h = (uint8_t) get_int(j, "schedsh", c.sched_start_h, 0, 23);
-    c.sched_end_h = (uint8_t) get_int(j, "schedend", c.sched_end_h, 0, 23);
-    c.sched_power_w = (uint16_t) get_int(j, "schedw", c.sched_power_w, 0, 2000);
-    c.sched_fan_max = (uint8_t) get_int(j, "schedfan", c.sched_fan_max, 0, 100);
 
     // quiet hours
     c.quiet_on = get_bool(j, "quieton", c.quiet_on);
@@ -1338,7 +1311,8 @@ static esp_err_t ota_post(httpd_req_t *req)
 
     // mining keeps running; only the HTTP task is busy while writing
     const int CHUNK = 4096;
-    char *buf = (char *) malloc(CHUNK);
+    char *buf = (char *) heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) buf = (char *) malloc(CHUNK);
     if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
     int remaining = req->content_len;
     bool ok = true;

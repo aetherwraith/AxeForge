@@ -228,7 +228,6 @@ struct MinerState {
     char net_target[64] = "";
     float net_rtt_ms = 0;        // smoothed round trip, 0 = no answer yet
     float net_loss_pct = 0;      // over the last 20 pings
-    char pool_host[64] = "";
     uint32_t pool_diff = 0;
     uint32_t shares_accepted = 0;
     uint32_t shares_rejected = 0;

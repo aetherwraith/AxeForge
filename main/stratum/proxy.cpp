@@ -37,7 +37,7 @@ struct ProxyClient {
     double sent_diff = 0;
 };
 
-static ProxyClient s_clients[MAX_CLIENTS];
+static EXT_RAM_BSS_ATTR ProxyClient s_clients[MAX_CLIENTS];
 static uint32_t s_shares = 0;
 
 static void close_client(ProxyClient &c)
@@ -203,7 +203,7 @@ static void proxy_task(void *)
         // Check upstream job updates
         int p = pools::active_pool();
         if (p >= 0 && (p != cur_pool || pools::generation(p) != cur_gen)) {
-            uint32_t gen = cur_gen;
+            uint32_t gen = (p == cur_pool) ? cur_gen : 0;
             StratumJob next_job = {};
             pools::JobInfo next_info = {};
             if (pools::fetch_job(p, next_job, next_info, &gen)) {
@@ -220,9 +220,14 @@ static void proxy_task(void *)
                     // Upstream extranonce changed (reconnect/failover): drop clients so they re-subscribe cleanly.
                     for (auto &c : s_clients) close_client(c);
                 } else {
-                    char *notify_msg = build_notify(cur_job, cur_job.clean);
-                    for (auto &c : s_clients) send_job(c, notify_msg, cur_info);
-                    free(notify_msg);
+                    bool any_auth = false;
+                    for (auto &c : s_clients)
+                        if (c.fd >= 0 && c.authorized) { any_auth = true; break; }
+                    if (any_auth) {
+                        char *notify_msg = build_notify(cur_job, cur_job.clean);
+                        for (auto &c : s_clients) send_job(c, notify_msg, cur_info);
+                        free(notify_msg);
+                    }
                 }
             }
         }
@@ -245,6 +250,9 @@ static void proxy_task(void *)
                     for (int i = 0; i < MAX_CLIENTS; i++)
                         if (s_clients[i].fd < 0) { slot = i; break; }
                     if (slot >= 0) {
+                        int one = 1;
+                        setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+                        setsockopt(cfd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
                         fcntl(cfd, F_SETFL, fcntl(cfd, F_GETFL, 0) | O_NONBLOCK);
                         s_clients[slot].fd = cfd;
                         s_clients[slot].idx = (uint8_t) slot;

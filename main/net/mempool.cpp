@@ -117,11 +117,11 @@ static const char *fiat_code(const char *sym)
     return "USD";
 }
 
-static void fetch_price(const char *base, MempoolState &m)
+static void fetch_price(http::Session &hs, const char *base, MempoolState &m)
 {
     char url[128];
     snprintf(url, sizeof(url), "%s/api/v1/prices", base);
-    char *body = http::get(url, 1024, 8000, true);
+    char *body = hs.get(url, 1024, 8000, true);
     if (!body) return;
     cJSON *j = json_parse(body);
     free(body);
@@ -146,7 +146,7 @@ static void fetch_price(const char *base, MempoolState &m)
 static void mempool_task(void *)
 {
     // Work on a copy so the UI never sees a half-updated set.
-    static MempoolState next;
+    static EXT_RAM_BSS_ATTR MempoolState next;
     // HTTPS checks the certificate's dates: wait for the clock (the weather task
     // syncs it) rather than failing the first fetch on a 1970 clock
     for (int i = 0; i < 30 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(1000));
@@ -162,7 +162,7 @@ static void mempool_task(void *)
             next = g_state.mempool;
             bool ok = fetch_blocks(hs, cfg.mempool_url, next);
             ok = fetch_projected(hs, cfg.mempool_url, next) && ok;
-            if (!next.price_s || g_state.uptime_s - next.price_s >= 600) fetch_price(cfg.mempool_url, next);
+            if (!next.price_s || g_state.uptime_s - next.price_s >= 600) fetch_price(hs, cfg.mempool_url, next);
             if (ok) {
                 next.valid = true;
                 next.updated_s = g_state.uptime_s;

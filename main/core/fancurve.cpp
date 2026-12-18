@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_POINTS 4
 
@@ -38,13 +39,18 @@ bool valid(const char *s)
 
 float duty(const char *s, float temp)
 {
-    int t[MAX_POINTS], p[MAX_POINTS];
-    const int n = parse(s, t, p);
-    if (n < 1 || isnan(temp)) return NAN;
-    if (temp <= t[0]) return p[0];
-    for (int i = 1; i < n; i++)
-        if (temp <= t[i]) return p[i - 1] + (p[i] - p[i - 1]) * (temp - t[i - 1]) / (float) (t[i] - t[i - 1]);
-    return p[n - 1];
+    if (!s || isnan(temp)) return NAN;
+    static char s_last[48];
+    static int s_t[MAX_POINTS], s_p[MAX_POINTS], s_n = -1;
+    if (s_n < 0 || strcmp(s_last, s) != 0) {
+        snprintf(s_last, sizeof(s_last), "%s", s);
+        s_n = parse(s, s_t, s_p);
+    }
+    if (s_n < 1) return NAN;
+    if (temp <= s_t[0]) return s_p[0];
+    for (int i = 1; i < s_n; i++)
+        if (temp <= s_t[i]) return s_p[i - 1] + (s_p[i] - s_p[i - 1]) * (temp - s_t[i - 1]) / (float) (s_t[i] - s_t[i - 1]);
+    return s_p[s_n - 1];
 }
 
 }

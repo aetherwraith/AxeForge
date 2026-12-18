@@ -65,3 +65,21 @@ Ideas and enhancements beyond the current feature set:
     - Show a `"Reconnecting…"` header state when `/api/status` fails during reboot/OTA, highlight Swarm peers on a different firmware version or pool host, and add Swarm table CSV export.
 25. **Adaptive `job_ms`, NVS Write-Budget Guard & Prometheus Remote-Write**
     - Scale `job_ms` with pool RTT/stale rate, coalesce/track NVS writes (`nvs_writes_since_boot`), and support periodic Prometheus remote-write / InfluxDB push for NAT/CGNAT setups.
+26. **Indoor Room-Thermostat Heater Mode**
+    - Read an indoor room-temperature sensor over LAN JSON (`json_walk`) or MQTT (Shelly H&T, Tasmota, Home Assistant) to hold a target room setpoint + deadband instead of relying only on outdoor weather.
+27. **Offline Golden-Nonce ASIC Verification in Self-Test**
+    - Dispatch a deterministic synthetic ~50 B header with known valid nonces per chip partition at low difficulty during `selftest` to verify TX, SHA-256 cores, and RX end-to-end without Wi-Fi or a pool.
+28. **Stale Chain-Tip & Empty-Block Pool Watchdog**
+    - Cross-check each pool's `tmpl.height` against `mempool.mined[0].height` (and sibling pools) plus sustained empty templates (`branches == 0`), temporarily demoting pools stuck on an old block height.
+29. **Interactive Home Assistant MQTT Controls & Generic `ntfy`/Webhook Alerts**
+    - Publish HA discovery for `number` (`power_cap_w`), `select` (tuning goal), and `button` (`identify`, `retune`) entities for EVCC/HA Energy automation, plus a LAN-friendly `ntfy` / generic webhook alert target in `notify.cpp`.
+30. **Acoustic Fan PWM→RPM Calibration, Slew-Rate Limiting & Resonance-Skip Band**
+    - One-click 20 s PWM sweep to measure real stall floors and PWM→RPM curves, plus asymmetric fan slew limiting (`+5% / -2%` per s) and configurable resonant-PWM skip bands.
+31. **On-Demand I2C Bus Scanner & Live PMBus Fault Decoder (`GET /api/hw/diag`)**
+    - Scan the I2C bus, label every ACKed board IC, and decode live PMBus `STATUS_*` registers into plain English in `System` and `/api/support`.
+32. **Core-Voltage Load-Line Droop Telemetry & Optional Trim**
+    - Track steady-state `core_mv - measured_vout_mv` on high-current PMBus boards to warn of degrading connectors/MOSFETs, with optional bounded load-line trim clamped to `gates::max_mv()`.
+33. **Log₂ Share-Difficulty Distribution Histogram**
+    - Maintain a compact 16-bucket log₂ histogram of verified ASIC shares on the Pools tab and LCD to visualize solo-mining distribution and catch silent high-difficulty share drops.
+34. **Stratum V1 `client.reconnect` & Self-Signed TLS Fingerprint Pinning**
+    - Handle pool-initiated `client.reconnect` gracefully and allow per-pool SHA-256 cert pinning for self-signed LAN Stratum-TLS proxies (Datum, local Public-Pool/CKPool).

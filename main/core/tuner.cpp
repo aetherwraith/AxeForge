@@ -160,7 +160,6 @@ static float power_ceiling()
     const Settings &cfg = settings::get();
     float lim = gates::max_power();
     if (cfg.tune_goal == GOAL_POWER_CAP && cfg.power_cap_w > 0 && cfg.power_cap_w < lim) lim = cfg.power_cap_w;
-    if (settings::night_active() && cfg.sched_power_w > 0 && cfg.sched_power_w < lim) lim = cfg.sched_power_w;
     return lim;
 }
 
@@ -324,7 +323,7 @@ static void lock_point(uint16_t freq, uint16_t mv, float ghs)
 static bool fan_has_headroom(bool vr_hot = false)
 {
     const Settings &c = settings::get();
-    if (g_state.quiet || (settings::night_active() && c.sched_fan_max > 0)) return false;
+    if (g_state.quiet) return false;
     if (vr_hot) return c.fan_mode[1] == 0 && g_state.fan_duty[1] < 90;
     return c.fan_mode[0] == 0 && g_state.fan_pct < 90;
 }
@@ -828,13 +827,7 @@ static void tuner_task(void *)
                      verdict_text(r.verdict), best_f);
             ESP_LOGW(TAG, "%s", g_state.tuner.note);
             apply(best_f, best_mv);
-            if (!(settings::night_active() && settings::get().sched_power_w > 0))
-                lock_point(best_f, best_mv, r.ghs);
-            else {
-                g_state.tuner.best_freq = best_f;
-                g_state.tuner.best_mv = best_mv;
-                g_state.tuner.best_ghs = r.ghs;
-            }
+            lock_point(best_f, best_mv, r.ghs);
             g_state.tuner.phase = TunerPhase::Locked;
         }
     }

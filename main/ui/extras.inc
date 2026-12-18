@@ -45,9 +45,13 @@ static void x_refresh_history()
 // ------------------------------------------------------------------ Bitcoin price
 static lv_obj_t *x_px_val, *x_px_chg, *x_px_sub, *x_px_chart;
 static lv_chart_series_t *x_px_ser;
+static uint32_t x_px_seen_s = UINT32_MAX;
+static float x_px_seen_p = -1;
 
 static void x_build_price(lv_obj_t *p)
 {
+    x_px_seen_s = UINT32_MAX;
+    x_px_seen_p = -1;
     lv_obj_update_layout(p);
     const int w = lv_obj_get_width(p), h = lv_obj_get_height(p);
     lv_obj_t *t = label(p, XF_SMALL, C_DIM, "BITCOIN");
@@ -86,11 +90,16 @@ static void x_refresh_price()
 {
     const MempoolState &m = g_state.mempool;
     if (m.price <= 0) {
+        x_px_seen_s = UINT32_MAX;
+        x_px_seen_p = -1;
         lv_label_set_text(x_px_val, "--");
         lv_label_set_text(x_px_chg, "");
         lv_label_set_text(x_px_sub, settings::get().mempool_on ? "Waiting for the price (mempool.space)" : "Switch the mempool feed on for prices");
         return;
     }
+    if (m.price_s == x_px_seen_s && m.price == x_px_seen_p) return;
+    x_px_seen_s = m.price_s;
+    x_px_seen_p = m.price;
     char v[24];
     x_money(m.price, v, sizeof(v));
     lv_label_set_text_fmt(x_px_val, "%s %s", m.fiat, v);

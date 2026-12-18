@@ -334,9 +334,11 @@ bool set_core(float volts)
         return false;
     }
     float v = volts * s_prof->domains;
-    // keep the output inside its OV/UV window while it moves
+    // keep the output inside its OV/UV window while it moves; in relative mode
+    // the regulator scales its own OV/UV limits with VOUT_COMMAND automatically
     bool ok;
-    if (v >= s_vout_cmd) ok = write_upper_limits(v) && wvout(VOUT_COMMAND, v) && write_lower_limits(v);
+    if (s_relative) ok = wvout(VOUT_COMMAND, v);
+    else if (v >= s_vout_cmd) ok = write_upper_limits(v) && wvout(VOUT_COMMAND, v) && write_lower_limits(v);
     else ok = write_lower_limits(v) && wvout(VOUT_COMMAND, v) && write_upper_limits(v);
     if (!ok) {
         ESP_LOGE(TAG, "could not set vout %.3f", v);

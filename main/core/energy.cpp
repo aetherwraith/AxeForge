@@ -106,10 +106,6 @@ void tick()
             s_tot.since = (uint32_t) time(NULL);
             dirty = true;
         }
-        if (!s_tot.since) {
-            s_tot.since = (uint32_t) time(NULL);
-            dirty = true;
-        }
         // ISO-ish week: Monday first, counted from the first Monday of the year
         const int32_t week = (tm.tm_year + 1900) * 100 + (tm.tm_yday + 7 - (tm.tm_wday + 6) % 7) / 7;
         const int32_t month = (tm.tm_year + 1900) * 100 + tm.tm_mon + 1;

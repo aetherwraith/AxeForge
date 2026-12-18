@@ -98,7 +98,11 @@ static uint16_t crc16_false(const uint8_t *data, int len)
 static void send(uint8_t header, const uint8_t *data, uint8_t len)
 {
     const bool is_job = header & TYPE_JOB;
+#if AF_ASIC_BM1397
     uint8_t buf[160];  // a BM1397 job with four midstates is 152 bytes
+#else
+    uint8_t buf[96];   // max non-BM1397 job frame is 84 bytes
+#endif
     int total = len + (is_job ? 6 : 5);
     buf[0] = 0x55;
     buf[1] = 0xAA;
@@ -621,14 +625,16 @@ static bool ramp_chain(float target)
         if (!send_pll(cur)) return false;
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+    bool sent = false;
     while (fabsf(target - cur) > 0.01f) {
         float d = fminf(step, fabsf(target - cur));
         cur += (target > cur) ? d : -d;
         if (!send_pll(cur)) return false;
+        sent = true;
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     ESP_LOGI(TAG, "frequency %.2f MHz", target);
-    return send_pll(target);
+    return sent ? true : send_pll(target);
 }
 
 bool set_frequency(float target)

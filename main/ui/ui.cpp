@@ -710,24 +710,24 @@ static void refresh_dashboard()
 
     lv_label_set_text_fmt(s_t_chip.val, "%.0f\xC2\xB0", s.chip_temp_max);
     lv_obj_set_style_text_color(s_t_chip.val, temp_color(s.chip_temp_max, CONFIG_AF_MAX_CHIP_TEMP - 6, CONFIG_AF_MAX_CHIP_TEMP), 0);
-    lv_bar_set_value(s_t_chip.bar, (int) (100 * s.chip_temp_max / CONFIG_AF_CRIT_CHIP_TEMP), LV_ANIM_ON);
+    ui_fmt::set_bar_if_changed(s_t_chip.bar, (int) (100 * s.chip_temp_max / CONFIG_AF_CRIT_CHIP_TEMP), LV_ANIM_ON);
     lv_label_set_text_fmt(s_t_chip.sub, "<%d°", CONFIG_AF_MAX_CHIP_TEMP);
 
     if (AF_HAS_VR_SENSOR) lv_label_set_text_fmt(s_t_vr.val, "%.0f\xC2\xB0", s.vr_temp);
     else lv_label_set_text(s_t_vr.val, "--");
     lv_obj_set_style_text_color(s_t_vr.val, temp_color(s.vr_temp, board::limits().vr_ceil_c - 10, board::limits().vr_ceil_c), 0);
-    lv_bar_set_value(s_t_vr.bar, (int) (100 * s.vr_temp / board::limits().vr_crit_c), LV_ANIM_ON);
+    ui_fmt::set_bar_if_changed(s_t_vr.bar, (int) (100 * s.vr_temp / board::limits().vr_crit_c), LV_ANIM_ON);
     lv_label_set_text_fmt(s_t_vr.sub, "%.2fV", s.vout);
 
     lv_label_set_text_fmt(s_t_pwr.val, "%.2fW", s.pin);
     float jth = s.hashrate_ghs > 1 ? s.pin / (s.hashrate_ghs / 1000.0f) : 0;
     lv_label_set_text_fmt(s_t_pwr.sub, "%.1f J/TH", jth);
-    lv_bar_set_value(s_t_pwr.bar, (int) (100 * s.pin / board::limits().max_power_w), LV_ANIM_ON);
+    ui_fmt::set_bar_if_changed(s_t_pwr.bar, (int) (100 * s.pin / board::limits().max_power_w), LV_ANIM_ON);
 
     lv_label_set_text_fmt(s_t_fan.val, "%u%%", s.fan_pct);
     if (s.fan_present[0] && s.fan_present[1]) lv_label_set_text(s_t_fan.sub, "2 fans");
     else lv_label_set_text_fmt(s_t_fan.sub, "%u rpm", s.fan_present[1] ? s.fan_rpm[1] : s.fan_rpm[0]);
-    lv_bar_set_value(s_t_fan.bar, s.fan_pct, LV_ANIM_ON);
+    ui_fmt::set_bar_if_changed(s_t_fan.bar, s.fan_pct, LV_ANIM_ON);
 
     const TunerState &t = s.tuner;
     lv_label_set_text(s_tune_pill_lbl, phase_name(t.phase));
@@ -739,7 +739,7 @@ static void refresh_dashboard()
     lv_obj_set_style_bg_color(s_tune_bar, pc, LV_PART_INDICATOR);
     lv_label_set_text_fmt(s_tune_point, "%u MHz  %u.%02u V", s.freq_mhz, s.core_mv / 1000, (s.core_mv % 1000) / 10);
     lv_label_set_text(s_tune_note, t.note);
-    lv_bar_set_value(s_tune_bar, t.phase == TunerPhase::Locked || t.phase == TunerPhase::Off ? 100 : t.progress, LV_ANIM_ON);
+    ui_fmt::set_bar_if_changed(s_tune_bar, t.phase == TunerPhase::Locked || t.phase == TunerPhase::Off ? 100 : t.progress, LV_ANIM_ON);
 
     ui_fmt::refresh_history_chart(s_chart, s_series, s.history, AF_HISTORY_LEN, s.history_head);
 }

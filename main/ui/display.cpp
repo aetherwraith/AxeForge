@@ -482,9 +482,11 @@ static void display_task(void *)
         buttons_poll();
         screen_idle_check();
         identify_tick();
-        uint32_t wait = lv_timer_handler();
-        if (s_asleep && settings::get().screen_dim_pct == 0) wait = 50;
-        else {
+        uint32_t wait;
+        if (s_asleep && settings::get().screen_dim_pct == 0) {
+            wait = 50;
+        } else {
+            wait = lv_timer_handler();
             if (wait > 20) wait = 20;
             if (wait < 5) wait = 5;
         }

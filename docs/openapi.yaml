@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AxeForge miner API
-  version: 1.6.4
+  version: 1.6.5
   description: |
     The HTTP API every AxeForge miner serves at `http://<miner-ip>/api/...`. The web UI uses
     exactly these calls.
@@ -60,13 +60,6 @@ components:
         autoupdate: {type: boolean, description: 'install a newer GitHub release by itself (checked every 6 h); off: the web UI offers it'}
         fantgt: {type: number, description: target chip temperature for the automatic fan, °C}
         fanmin: {type: integer, description: 'lowest automatic fan speed, %'}
-        fancurve: {type: boolean, description: use 3-point fan curve instead of single PI target}
-        fct0: {type: integer, description: fan curve point 1 temp (°C)}
-        fct1: {type: integer, description: fan curve point 2 temp (°C)}
-        fct2: {type: integer, description: fan curve point 3 temp (°C)}
-        fcp0: {type: integer, description: fan curve point 1 speed (%)}
-        fcp1: {type: integer, description: fan curve point 2 speed (%)}
-        fcp2: {type: integer, description: fan curve point 3 speed (%)}
         quietShares: {type: boolean, description: rate-limit per-share accepted logs on UART0 (BitHalo quiet mode)}
         cerrWarn: {type: integer, description: per-chip error rate % threshold for degradation alerts (0 = off)}
         fmode0: {type: integer, description: 'fan 1 mode: 0 auto, 1 manual, 2 curve (fcurve)'}
@@ -111,11 +104,6 @@ components:
         pricemax: {type: number, description: 'ct/kWh for Energy-Charts, the URL''s own unit otherwise'}
         eprice: {type: number, description: 'per kWh in currency, 0 = market price'}
         currency: {type: string}
-        nighton: {type: boolean, description: legacy night schedule}
-        schedsh: {type: integer, description: 'night start hour (0-23)'}
-        schedend: {type: integer, description: 'night end hour (0-23)'}
-        schedw: {type: integer, description: 'night power cap W (0 = pause mining)'}
-        schedfan: {type: integer, description: 'night max fan % (0 = uncapped)'}
         quieton: {type: boolean, description: quiet hours (lower clock and capped fans in a daily window)}
         quietfrom: {type: integer, description: 'start hour, 0-23, local time'}
         quietto: {type: integer, description: 'end hour, 0-23, local time; may be earlier than the start (over midnight)'}

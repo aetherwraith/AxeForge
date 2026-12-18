@@ -126,38 +126,54 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
     w.extranonce2[en2_len * 2] = 0;
 
     // coinbase = coinb1 + en1 + en2 + coinb2
-    // Cache decoded coinb1+en1 and coinb2 across calls for the exact (coinb1, en1, coinb2) tuple.
-    static char *s_k_cb1 = nullptr, *s_k_cb2 = nullptr, *s_k_en1 = nullptr;
-    static uint8_t *s_c_pre = nullptr, *s_c_post = nullptr;
-    static size_t s_c_pre_len = 0, s_c_post_len = 0;
-    if (!s_k_cb1 || !s_k_cb2 || !s_k_en1 ||
-        strcmp(s_k_cb1, sj.coinb1) != 0 || strcmp(s_k_cb2, sj.coinb2) != 0 || strcmp(s_k_en1, extranonce1) != 0) {
-        free(s_k_cb1); free(s_k_cb2); free(s_k_en1);
-        free(s_c_pre); free(s_c_post);
-        s_k_cb1 = strdup(sj.coinb1);
-        s_k_cb2 = strdup(sj.coinb2);
-        s_k_en1 = strdup(extranonce1);
-        size_t l1 = strlen(sj.coinb1), le1 = strlen(extranonce1), l2 = strlen(sj.coinb2);
-        s_c_pre_len = (l1 + le1) / 2;
-        s_c_post_len = l2 / 2;
-        s_c_pre = s_c_pre_len ? (uint8_t *) malloc(s_c_pre_len) : nullptr;
-        s_c_post = s_c_post_len ? (uint8_t *) malloc(s_c_post_len) : nullptr;
-        if (s_c_pre) {
-            size_t p = hex2bin(sj.coinb1, s_c_pre, s_c_pre_len);
-            p += hex2bin(extranonce1, s_c_pre + p, s_c_pre_len - p);
-            s_c_pre_len = p;
+    // 4-slot LRU cache of decoded coinb1+en1 and coinb2 so Split mode doesn't thrash
+    struct CbCache {
+        char *cb1 = nullptr, *cb2 = nullptr, *en1 = nullptr;
+        uint8_t *pre = nullptr, *post = nullptr;
+        size_t pre_len = 0, post_len = 0;
+        uint32_t seq = 0;
+    };
+    static CbCache s_cb[4];
+    static uint32_t s_cb_seq = 0;
+    CbCache *ce = nullptr;
+    for (auto &c : s_cb) {
+        if (c.cb1 && c.cb2 && c.en1 &&
+            strcmp(c.cb1, sj.coinb1) == 0 && strcmp(c.cb2, sj.coinb2) == 0 && strcmp(c.en1, extranonce1) == 0) {
+            ce = &c;
+            break;
         }
-        if (s_c_post) s_c_post_len = hex2bin(sj.coinb2, s_c_post, s_c_post_len);
     }
+    if (!ce) {
+        ce = &s_cb[0];
+        for (auto &c : s_cb)
+            if (c.seq < ce->seq) ce = &c;
+        free(ce->cb1); free(ce->cb2); free(ce->en1);
+        free(ce->pre); free(ce->post);
+        ce->cb1 = strdup(sj.coinb1);
+        ce->cb2 = strdup(sj.coinb2);
+        ce->en1 = strdup(extranonce1);
+        size_t l1 = strlen(sj.coinb1), le1 = strlen(extranonce1), l2 = strlen(sj.coinb2);
+        ce->pre_len = (l1 + le1) / 2;
+        ce->post_len = l2 / 2;
+        ce->pre = ce->pre_len ? (uint8_t *) malloc(ce->pre_len) : nullptr;
+        ce->post = ce->post_len ? (uint8_t *) malloc(ce->post_len) : nullptr;
+        if (ce->pre) {
+            size_t p = hex2bin(sj.coinb1, ce->pre, ce->pre_len);
+            p += hex2bin(extranonce1, ce->pre + p, ce->pre_len - p);
+            ce->pre_len = p;
+        }
+        if (ce->post) ce->post_len = hex2bin(sj.coinb2, ce->post, ce->post_len);
+    }
+    ce->seq = ++s_cb_seq;
     size_t le2 = strlen(w.extranonce2) / 2;
-    size_t bin_len = s_c_pre_len + le2 + s_c_post_len;
+    size_t bin_len = ce->pre_len + le2 + ce->post_len;
     uint8_t cb_stack[512];
     uint8_t *cb_heap = bin_len > sizeof(cb_stack) ? (uint8_t *) malloc(bin_len) : nullptr;
     uint8_t *cb = cb_heap ? cb_heap : cb_stack;
     size_t o = 0;
-    if (s_c_pre && s_c_pre_len) { memcpy(cb + o, s_c_pre, s_c_pre_len); o += s_c_pre_len; }
+    if (ce->pre && ce->pre_len) { memcpy(cb + o, ce->pre, ce->pre_len); o += ce->pre_len; }
     o += hex2bin(w.extranonce2, cb + o, bin_len - o);
-    if (s_c_post && s_c_post_len) { memcpy(cb + o, s_c_post, s_c_post_len); o += s_c_post_len; }
+    if (ce->post && ce->post_len) { memcpy(cb + o, ce->post, ce->post_len); o += ce->post_len; }
 
     uint8_t pair[64];
     dsha256(cb, o, pair);
@@ -266,8 +282,11 @@ void describe_template(const StratumJob &sj, const char *en1, int en2_len, Block
     if (en2_len < 0 || en2_len > 16) return;  // pools.cpp refuses these; never size a buffer from one
     size_t l1 = strlen(sj.coinb1) / 2, le1 = strlen(en1) / 2, l2 = strlen(sj.coinb2) / 2;
     size_t len = l1 + le1 + en2_len + l2;
-    uint8_t *cb = (uint8_t *) calloc(1, len);
-    if (!cb) return;
+    uint8_t cb_stack[512];
+    uint8_t *cb_heap = len > sizeof(cb_stack) ? (uint8_t *) calloc(1, len) : nullptr;
+    if (len > sizeof(cb_stack) && !cb_heap) return;
+    uint8_t *cb = cb_heap ? cb_heap : cb_stack;
+    if (!cb_heap) memset(cb, 0, len);
     hex2bin(sj.coinb1, cb, l1);
     hex2bin(en1, cb + l1, le1);
     hex2bin(sj.coinb2, cb + l1 + le1 + en2_len, l2);
@@ -332,7 +351,7 @@ void describe_template(const StratumJob &sj, const char *en1, int en2_len, Block
     t.total_sats = sats;
     t.payout_sats = to_me;
     t.payout = !mine_len ? Payout::NotAddress : to_me ? Payout::PaysYou : Payout::NotYou;
-    free(cb);
+    free(cb_heap);
     t.valid = true;
 }
 

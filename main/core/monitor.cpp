@@ -269,17 +269,12 @@ static void monitor_task(void *)
             // a curve follows the hottest chip; the VR header keeps its own loop's
             // duty when that asks for more, and never drops below the learned stall floor
             for (int i = 0; i < 2; i++) {
-                if (cfg.fan_mode[i] != 2 && !(i == 0 && cfg.fan_curve_on)) continue;
+                if (cfg.fan_mode[i] != 2) continue;
                 float c = sensors_ok && g_state.temp_ok ? fancurve::duty(cfg.fan_curve, g_state.chip_temp_max) : 100;
                 if (isnan(c)) continue;  // unreadable curve: the temperature loop stays
                 float fl = fmaxf(cfg.fan_min_pct, fan_floor[i]);
                 if (c < fl) c = fl;
                 duty[i] = i == 1 && v > c ? v : c;
-            }
-            bool night = settings::night_active();
-            if (night && cfg.sched_fan_max > 0 && sensors_ok) {
-                for (int i = 0; i < 2; i++)
-                    if (duty[i] > cfg.sched_fan_max) duty[i] = cfg.sched_fan_max;
             }
             // quiet hours cap the fans; the boosts below still win near a ceiling
             if (g_state.quiet && sensors_ok)
@@ -423,7 +418,7 @@ static void monitor_task(void *)
                     continue;
                 }
             }
-            bool sched_pause = (settings::night_active() && cfg.sched_power_w == 0) || sched::want_pause();
+            bool sched_pause = sched::want_pause();
             if ((price::want_pause() || purifier::want_off() || solar::want_pause() || sched_pause) &&
                 g_state.status != SysStatus::Overheat &&
                 g_state.status != SysStatus::Fault) {
@@ -466,8 +461,7 @@ static void monitor_task(void *)
             g_state.status = wifi::in_setup_mode() ? SysStatus::SetupAP : SysStatus::Paused;
             if (resume_wait > 0) {
                 resume_wait--;
-            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause() &&
-                       !(settings::night_active() && cfg.sched_power_w == 0) && !sched::want_pause()) {
+            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause() && !sched::want_pause()) {
                 uint16_t f = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.autotune && cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
                 ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "pause over (price, solar or schedule)", f);

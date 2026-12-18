@@ -155,11 +155,13 @@ namespace health {
 void load()
 {
     nvs_handle_t h;
-    size_t len = sizeof(s_base);
-    bool ok = false;
+    bool ok = false, sok = false;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
+        size_t len = sizeof(s_base);
         ok = nvs_get_blob(h, "base", &s_base, &len) == ESP_OK && len == sizeof(s_base) && s_base.version == 1 &&
              s_base.hours <= LEARN_H;
+        size_t sl = sizeof(s_stops);
+        sok = nvs_get_blob(h, "stops", &s_stops, &sl) == ESP_OK && sl == sizeof(s_stops) && s_stops.magic == STOPS_MAGIC;
         nvs_close(h);
     }
     if (!ok) {
@@ -168,12 +170,6 @@ void load()
     }
     for (auto &row : s_hourly)
         for (float &v : row) v = NAN;
-    size_t sl = sizeof(s_stops);
-    bool sok = false;
-    if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
-        sok = nvs_get_blob(h, "stops", &s_stops, &sl) == ESP_OK && sl == sizeof(s_stops) && s_stops.magic == STOPS_MAGIC;
-        nvs_close(h);
-    }
     if (!sok) {
         memset(&s_stops, 0, sizeof(s_stops));
         s_stops.magic = STOPS_MAGIC;
@@ -227,11 +223,11 @@ void reset()
     s_low_min = 0;
     s_base.version = 1;
     s_since_check_h = 0;
-    save();
     memset(&s_stops, 0, sizeof(s_stops));
     s_stops.magic = STOPS_MAGIC;
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, "base", &s_base, sizeof(s_base));
         nvs_set_blob(h, "stops", &s_stops, sizeof(s_stops));
         nvs_commit(h);
         nvs_close(h);

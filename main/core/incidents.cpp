@@ -100,6 +100,7 @@ void load(const char *reset_reason, const char *restart_note)
     else if (strstr(r, "wdt")) snprintf(line, sizeof(line), "Hung (%s watchdog), restarted", r);
     else if (!strcmp(r, "software")) snprintf(line, sizeof(line), "Restart: %s", restart_note && restart_note[0] ? restart_note : "by the firmware");
     else snprintf(line, sizeof(line), "Reset (%s)", r);
+    s_last_write = 1;  // defer boot write until SNTP syncs or WRITE_GAP_S passes
     add(Boot, "%s", line);
 }
 

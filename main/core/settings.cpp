@@ -68,23 +68,11 @@ namespace settings {
 
 Settings &get() { return s_settings; }
 
-bool night_active()
-{
-    if (!s_settings.night_on) return false;
-    uint8_t s = s_settings.sched_start_h, e = s_settings.sched_end_h;
-    if (s == e) return false;
-    struct tm t;
-    if (!weather::local_time(&t)) return false;
-    int h = t.tm_hour;
-    return s < e ? (h >= s && h < e) : (h >= s || h < e);
-}
-
 uint8_t active_theme()
 {
     if (!s_settings.auto_theme || !g_state.time_synced) return s_settings.theme;
-    time_t now = time(NULL);
     struct tm t;
-    localtime_r(&now, &t);
+    if (!weather::local_time(&t)) return s_settings.theme;
     if (t.tm_hour >= 7 && t.tm_hour < 19) return 1;  // Paper
     return s_settings.theme == 1 ? 0 : s_settings.theme;
 }
@@ -311,18 +299,6 @@ void load()
     get_float(h, "pricemax", s.price_max);
     get_float(h, "eprice", s.energy_price);
     get_str(h, "currency", s.currency, sizeof(s.currency));
-    get_bool(h, "nighton", s.night_on);
-    get_u8(h, "schedsh", s.sched_start_h);
-    get_u8(h, "schedend", s.sched_end_h);
-    get_u16(h, "schedw", s.sched_power_w);
-    get_u8(h, "schedfan", s.sched_fan_max);
-    get_bool(h, "fcuron", s.fan_curve_on);
-    get_u8(h, "fct0", s.fan_c_t[0]);
-    get_u8(h, "fct1", s.fan_c_t[1]);
-    get_u8(h, "fct2", s.fan_c_t[2]);
-    get_u8(h, "fcp0", s.fan_c_p[0]);
-    get_u8(h, "fcp1", s.fan_c_p[1]);
-    get_u8(h, "fcp2", s.fan_c_p[2]);
     get_u8(h, "ffl0", s.fan_floor_pct[0]);
     get_u8(h, "ffl1", s.fan_floor_pct[1]);
     get_bool(h, "quietsh", s.quiet_shares);
@@ -476,18 +452,6 @@ void save()
     set_float(h, "pricemax", s.price_max);
     set_float(h, "eprice", s.energy_price);
     nvs_set_str(h, "currency", s.currency);
-    nvs_set_u8(h, "nighton", s.night_on);
-    nvs_set_u8(h, "schedsh", s.sched_start_h);
-    nvs_set_u8(h, "schedend", s.sched_end_h);
-    nvs_set_u16(h, "schedw", s.sched_power_w);
-    nvs_set_u8(h, "schedfan", s.sched_fan_max);
-    nvs_set_u8(h, "fcuron", s.fan_curve_on);
-    nvs_set_u8(h, "fct0", s.fan_c_t[0]);
-    nvs_set_u8(h, "fct1", s.fan_c_t[1]);
-    nvs_set_u8(h, "fct2", s.fan_c_t[2]);
-    nvs_set_u8(h, "fcp0", s.fan_c_p[0]);
-    nvs_set_u8(h, "fcp1", s.fan_c_p[1]);
-    nvs_set_u8(h, "fcp2", s.fan_c_p[2]);
     nvs_set_u8(h, "ffl0", s.fan_floor_pct[0]);
     nvs_set_u8(h, "ffl1", s.fan_floor_pct[1]);
     nvs_set_u8(h, "quietsh", s.quiet_shares);

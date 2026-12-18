@@ -6,6 +6,7 @@
 #if AF_TMP451_MUXES > 0
 
 #include "driver/gpio.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -119,14 +120,17 @@ int start()
     }
     if (s_muxes < AF_TMP451_MUXES) ESP_LOGW(TAG, "%d of %d die temperature muxes found", s_muxes, AF_TMP451_MUXES);
     for (int i = 0; i < 8; i++) s_temp[i] = NAN;
-    if (s_muxes) xTaskCreate(reader_task, "tmp451", 3072, NULL, 5, NULL);
+    if (s_muxes && xTaskCreateWithCaps(reader_task, "tmp451", 3072, NULL, 5, NULL, MALLOC_CAP_SPIRAM) != pdPASS)
+        xTaskCreate(reader_task, "tmp451", 3072, NULL, 5, NULL);
     return chips();
 }
 
 void enable(bool on)
 {
     s_gen = s_gen + 1;  // enable() is the only writer
+    portENTER_CRITICAL(&s_mux);
     for (int i = 0; i < 8; i++) s_when[i] = 0;
+    portEXIT_CRITICAL(&s_mux);
     s_enabled = on;
 }
 

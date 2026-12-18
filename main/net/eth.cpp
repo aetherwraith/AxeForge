@@ -13,10 +13,10 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
-#include "mdns.h"
 
 #include "core/state.h"
 #include "hw/tmp451.h"
+#include "net/http_util.h"
 #include "net/wifi.h"
 
 static const char *TAG = "eth";

@@ -275,13 +275,9 @@ static void refresh_widget(Widget &w)
         set_stat(w, hv, hu);
         break;
     }
-    case WType::Chart: {
-        const uintptr_t tag = (uintptr_t) s.history_head + 1;
-        if ((uintptr_t) lv_obj_get_user_data(w.aux) == tag) break;
-        lv_obj_set_user_data(w.aux, (void *) tag);
+    case WType::Chart:
         ui_fmt::refresh_history_chart(w.aux, w.series, s.history, AF_HISTORY_LEN, s.history_head);
         break;
-    }
     case WType::ChipTemp:
         snprintf(v, sizeof(v), "%.0f\xC2\xB0" "C", s.chip_temp_max);
         snprintf(sub, sizeof(sub), "max %d", CONFIG_AF_MAX_CHIP_TEMP);

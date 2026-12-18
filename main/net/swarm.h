@@ -15,7 +15,6 @@ void request_scan();           // probes the local /24 for miners, in the backgr
 void request_sync(uint8_t mask); // 1=pools, 2=display/theme/clock, 3=both
 void request_bulk_update();    // triggers GitHub release OTA on online AxeForge peers
 bool start_bulk_ota(char *psram_bin, size_t len); // takes ownership of psram_bin
-const char *bulk_status();
 size_t metrics_prom(char *out, size_t cap);
 void flush();                  // the monitor task: writes a changed list to flash
 // Swarm control: sends one action to every AxeForge miner in the list that is

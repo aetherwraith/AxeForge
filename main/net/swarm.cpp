@@ -56,7 +56,7 @@ struct Peer {
 #define OFFLINE_MISSES 3
 #define OFFLINE_POLL_S 300
 
-static Peer s_peers[MAX_PEERS];
+static EXT_RAM_BSS_ATTR Peer s_peers[MAX_PEERS];
 static int s_count = 0;
 static SemaphoreHandle_t s_lock;
 static volatile bool s_scan = false, s_scanning = false;
@@ -72,10 +72,10 @@ static const Action ACTIONS[] = {
     {"update", "/api/update", "", "updating"},
     {"quiet_on", "/api/settings", "{\"quieton\":true}", "quiet hours on"},
     {"quiet_off", "/api/settings", "{\"quieton\":false}", "quiet hours off"},
-    {"identify", "/api/identify", "{\"on\":true}", "blinking"},
-    {"preset_eco", "/api/settings", "{\"atune\":true,\"tgoal\":2,\"oc\":false}", "eco preset"},
-    {"preset_bal", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"oc\":false}", "balanced preset"},
-    {"preset_max", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"oc\":true,\"confirm\":\"OVERCLOCK\"}", "max preset"},
+    {"identify", "/api/identify", "", "blinking"},
+    {"preset_eco", "/api/settings", "{\"atune\":true,\"tgoal\":2,\"overclock\":false}", "eco preset"},
+    {"preset_bal", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"overclock\":false}", "balanced preset"},
+    {"preset_max", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"overclock\":true,\"confirm\":\"OVERCLOCK\"}", "max preset"},
     {"copy", "/api/settings", nullptr, "settings copied"},  // body from request_copy
 };
 static char *s_copy_body;  // PSRAM, set by request_copy
@@ -185,22 +185,23 @@ static http::Session &peer_sess(const char *ip)
     static struct {
         char ip[16];
         http::Session hs;
-    } s_cache[10];
+    } s_cache[6];
     static int s_rr = 0;
     for (auto &c : s_cache)
         if (strcmp(c.ip, ip) == 0) return c.hs;
-    int idx = s_rr++ % 10;
+    int idx = s_rr++ % 6;
     s_cache[idx].hs.reset();
     snprintf(s_cache[idx].ip, sizeof(s_cache[idx].ip), "%s", ip);
     return s_cache[idx].hs;
 }
 
 // AxeOS (Bitaxe, NerdQAxe stock) API. False if the device doesn't speak it.
-static bool fetch_axeos(const char *ip, Peer &p)
+static bool fetch_axeos(const char *ip, Peer &p, bool use_sess = true)
 {
     char url[48];
     snprintf(url, sizeof(url), "http://%s/api/system/info", ip);
-    char *body = peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    char *body = use_sess ? peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true)
+                          : http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (j && cJSON_GetObjectItem(j, "hashRate")) {
@@ -234,11 +235,12 @@ static bool fetch_axeos(const char *ip, Peer &p)
 }
 
 // AxeForge API. False if the device doesn't speak it.
-static bool fetch_axeforge(const char *ip, Peer &p)
+static bool fetch_axeforge(const char *ip, Peer &p, bool use_sess = true)
 {
     char url[48];
     snprintf(url, sizeof(url), "http://%s/api/status", ip);
-    char *body = peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    char *body = use_sess ? peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true)
+                          : http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (j && cJSON_GetObjectItem(j, "hashrate") && cJSON_GetObjectItem(j, "board")) {
@@ -268,10 +270,10 @@ static bool fetch_axeforge(const char *ip, Peer &p)
 // Fills `p` from whichever API the device speaks. False if it isn't a miner.
 // A peer already known as AxeForge is asked on its own API first: probing it with
 // /api/system/info every poll left a 404 and two warnings in its log every 15 s.
-static bool fetch(const char *ip, Peer &p, const char *known_kind = "")
+static bool fetch(const char *ip, Peer &p, const char *known_kind = "", bool use_sess = true)
 {
-    if (!strcmp(known_kind, "AxeForge")) return fetch_axeforge(ip, p) || fetch_axeos(ip, p);
-    return fetch_axeos(ip, p) || fetch_axeforge(ip, p);
+    if (!strcmp(known_kind, "AxeForge")) return fetch_axeforge(ip, p, use_sess) || fetch_axeos(ip, p, use_sess);
+    return fetch_axeos(ip, p, use_sess) || fetch_axeforge(ip, p, use_sess);
 }
 
 static void poll_all()
@@ -332,7 +334,7 @@ static void scan()
                 snprintf(ip, sizeof(ip), "%s", inet_ntoa(ia));
                 Peer p = {};
                 strcpy(p.ip, ip);
-                if (fetch(ip, p) && swarm::add(ip)) {
+                if (fetch(ip, p, "", false) && swarm::add(ip)) {
                     found++;
                     ESP_LOGI(TAG, "mDNS found %s %s at %s", p.kind, p.model, ip);
                 }
@@ -394,7 +396,7 @@ static void scan()
             snprintf(ip, sizeof(ip), "%s", inet_ntoa(ia));
             Peer p = {};
             strcpy(p.ip, ip);
-            if (fetch(ip, p) && swarm::add(ip)) {
+            if (fetch(ip, p, "", false) && swarm::add(ip)) {
                 found++;
                 ESP_LOGI(TAG, "found %s %s at %s", p.kind, p.model, ip);
             }
@@ -817,12 +819,10 @@ bool start_bulk_ota(char *psram_bin, size_t len)
     return true;
 }
 
-const char *bulk_status() { return s_bulk_msg; }
-
 size_t metrics_prom(char *out, size_t cap)
 {
     size_t n = 0;
-#define MADD(...) n += snprintf(out + n, n < cap ? cap - n : 0, __VA_ARGS__)
+#define MADD(...) buf_printf(out, cap, n, __VA_ARGS__)
     const MinerState &s = g_state;
     auto emit = [&](const char *ip, const char *name, const char *kind, bool online,
                     float ghs, float temp, float power, uint32_t acc, uint32_t rej, double best, uint32_t up) {

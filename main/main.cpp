@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -116,8 +117,16 @@ static void boot_guard(esp_reset_reason_t rr)
 }
 #endif
 
+static void *cjson_psram_malloc(size_t sz)
+{
+    void *p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(sz);
+}
+
 extern "C" void app_main(void)
 {
+    cJSON_Hooks cj_hooks = {cjson_psram_malloc, free};
+    cJSON_InitHooks(&cj_hooks);
     logbuf::init();  // first, so the web console shows the whole boot
     // the SV2 Noise code dumps handshake key material at INFO; never let that reach the web console
     esp_log_level_set("sv2_noise", ESP_LOG_WARN);
@@ -151,14 +160,19 @@ extern "C" void app_main(void)
         nvs_handle_t h;
         if (nvs_open("axeforge", NVS_READWRITE, &h) == ESP_OK) {
             size_t len = sizeof(g_state.reset_counts);
-            if (nvs_get_blob(h, "rstcnt", &g_state.reset_counts, &len) != ESP_OK || len != sizeof(g_state.reset_counts))
+            bool changed = false;
+            if (nvs_get_blob(h, "rstcnt", &g_state.reset_counts, &len) != ESP_OK || len != sizeof(g_state.reset_counts)) {
                 g_state.reset_counts = {};
-            if (rr == ESP_RST_POWERON) g_state.reset_counts.poweron++;
-            else if (rr == ESP_RST_BROWNOUT) g_state.reset_counts.brownout++;
-            else if (rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) g_state.reset_counts.wdt++;
-            else if (rr == ESP_RST_PANIC) g_state.reset_counts.panic++;
-            nvs_set_blob(h, "rstcnt", &g_state.reset_counts, sizeof(g_state.reset_counts));
-            nvs_commit(h);
+                changed = true;
+            }
+            if (rr == ESP_RST_POWERON) { g_state.reset_counts.poweron++; changed = true; }
+            else if (rr == ESP_RST_BROWNOUT) { g_state.reset_counts.brownout++; changed = true; }
+            else if (rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) { g_state.reset_counts.wdt++; changed = true; }
+            else if (rr == ESP_RST_PANIC) { g_state.reset_counts.panic++; changed = true; }
+            if (changed) {
+                nvs_set_blob(h, "rstcnt", &g_state.reset_counts, sizeof(g_state.reset_counts));
+                nvs_commit(h);
+            }
             nvs_close(h);
         }
     }

@@ -47,23 +47,32 @@ static void where(const Settings &c, char *url, size_t n, const char **path)
 static void plug_task(void *)
 {
     int misses = 0;
+    http::Session hs;
+    char last_url[160] = "";
     while (true) {
         const Settings &c = settings::get();
         if (!c.plug_on || !c.plug_host[0]) {
+            hs.reset();
+            last_url[0] = 0;
             s_w = NAN;
             s_read_s = 0;
             s_err[0] = 0;
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30000));
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
         if (!wifi::connected()) {
+            hs.reset();
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
             continue;
         }
         char url[160];
         const char *path;
         where(c, url, sizeof(url), &path);
-        char *body = http::get(url, BODY_MAX, 5000, true);
+        if (strcmp(url, last_url) != 0) {
+            hs.reset();
+            snprintf(last_url, sizeof(last_url), "%s", url);
+        }
+        char *body = hs.get(url, BODY_MAX, 5000, true);
         const bool answered = body != nullptr;
         if (!body) {
             snprintf(s_err, sizeof(s_err), "The plug didn't answer");

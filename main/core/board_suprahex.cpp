@@ -219,12 +219,13 @@ void read_telemetry()
     g_state.vr_temp_ok = !isnan(vr);
     g_state.vr_temp = g_state.vr_temp_ok ? vr : 0;
     if (!s_powered) return;
-    g_state.vin = tps546::vin();
+    float vin = tps546::vin();
+    if (!isnan(vin)) g_state.vin = vin;
     float v = tps546::vout();
     if (!isnan(v)) g_state.vout = v;  // a failed read keeps the last value
     float io = tps546::iout();
     if (!isnan(io)) g_state.iout = io;
-    float p = tps546::pout(v, io);
+    float p = tps546::pout(g_state.vout, g_state.iout);
     if (!isnan(p)) g_state.pin = p + POWER_OFFSET_W;
     g_state.iin = g_state.vin > 1 ? g_state.pin / g_state.vin : 0;
 }
@@ -234,7 +235,9 @@ void log_regulator(const char *why) { tps546::log_status(why); }
 Error check_faults()
 {
     if (!s_powered) return Error::None;
-    return board_common::check_pmbus_faults(tps546::status_byte(), tps546::status_iout(), tps546::status_vout(),
+    uint8_t sb = tps546::status_byte();
+    if (sb == 0x00) return Error::None;
+    return board_common::check_pmbus_faults(sb, tps546::status_iout(), tps546::status_vout(),
                                             tps546::status_input(), tps546::status_temp());
 }
 

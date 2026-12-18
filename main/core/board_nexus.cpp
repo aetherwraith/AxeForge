@@ -235,7 +235,7 @@ void read_telemetry()
         if (s_stage_hot != was) ESP_LOGW(TAG, "power stage %.1f C: %s", stage, s_stage_hot ? "hot, holding the VR at its ceiling" : "back to normal");
         if (s_stage_hot && !isnan(vr) && vr < s_limits.vr_ceil_c + 0.5f) vr = s_limits.vr_ceil_c + 0.5f;
         static int tick = 0;
-        if (++tick % 60 == 0) ESP_LOGI(TAG, "VR %.1f C at the board, power stage %.1f C", temp::vr_board(), stage);
+        if (++tick % 60 == 0) ESP_LOGI(TAG, "VR %.1f C at the board, power stage %.1f C", vr, stage);
     } else {
         s_stage_hot = false;
     }
@@ -253,7 +253,9 @@ void read_telemetry()
 Error check_faults()
 {
     if (!s_powered) return Error::None;
-    return board_common::check_pmbus_faults(tps53647::status_byte(), tps53647::status_iout(), tps53647::status_vout(),
+    uint8_t sb = tps53647::status_byte();
+    if (sb == 0x00) return Error::None;
+    return board_common::check_pmbus_faults(sb, tps53647::status_iout(), tps53647::status_vout(),
                                             tps53647::status_input(), tps53647::status_temp());
 }
 

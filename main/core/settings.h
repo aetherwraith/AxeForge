@@ -54,9 +54,6 @@ struct Settings {
     uint8_t fan_target_c = 60;   // PID target for hottest chip
     uint8_t fan_min_pct = 30;
     uint8_t fan_floor_pct[2] = {0, 0}; // learned minimum fan % per header after stall recovery
-    bool fan_curve_on = false;   // 3-point curve instead of single PI target
-    uint8_t fan_c_t[3] = {45, 58, 66};
-    uint8_t fan_c_p[3] = {25, 55, 95};
     // per fan header: 0 = auto (temperature loop), 1 = manual duty, 2 = curve (fan_curve)
     uint8_t fan_mode[2] = {0, 0};
     uint8_t fan_manual[2] = {60, 60};
@@ -127,13 +124,6 @@ struct Settings {
     // 0 = use the market price from the price mode, if that is on
     float energy_price = 0;
     char currency[5] = "€";
-
-    // Day/night schedule (local NTP time)
-    bool night_on = false;
-    uint8_t sched_start_h = 22;
-    uint8_t sched_end_h = 7;
-    uint16_t sched_power_w = 0;    // 0 = pause mining overnight, >0 = night power cap (W)
-    uint8_t sched_fan_max = 0;     // 0 = no cap, else max fan % overnight
 
     // quiet hours: a lower clock and capped fans from quiet_from to quiet_to (local hours)
     bool quiet_on = false;
@@ -215,7 +205,6 @@ void save();
 void save_later();
 void flush();  // the monitor: a pending save_later()
 Settings &get();
-bool night_active();
 uint8_t active_theme();
 // pools are stored as one JSON blob
 char *pools_to_json();  // caller frees

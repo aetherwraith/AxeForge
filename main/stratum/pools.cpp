@@ -125,7 +125,7 @@ struct Pool {
     int64_t window_start_us = 0;
 };
 
-static Pool s_pools[AF_MAX_POOLS];
+static EXT_RAM_BSS_ATTR Pool s_pools[AF_MAX_POOLS];
 
 static char *dup_str(const char *s)
 {
@@ -521,7 +521,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
     char *buf = (char *) heap_caps_malloc(V1_RX_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) buf = (char *) malloc(V1_RX_BUF);
     if (!buf) return;
-    int fill = 0;
+    int fill = 0, tls_zero = 0;
     bool discard_line = false;
     int64_t last_rx = esp_timer_get_time();
     p.bad_subscribe = false;
@@ -540,9 +540,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
         xSemaphoreTake(p.io, portMAX_DELAY);
         int n = esp_transport_read(p.t, buf + fill, V1_RX_BUF - 1 - fill, 100);
         xSemaphoreGive(p.io);
-        static int tls_zero = 0;
         if (n < 0 || (n == 0 && ready > 0 && (cfg.proto == PoolProto::V1 || ++tls_zero >= 3))) {
-            tls_zero = 0;
             set_status(p, "Connection closed");
             break;
         }
@@ -1066,17 +1064,29 @@ bool submit_raw(int i, const char *job_id, const char *en2_hex, const char *ntim
                                                  strtoul(job_id, NULL, 10), nonce, ntime, ver, en2, (uint8_t) en2_len);
         return n > 0 && send_frame(p, frame, n);
     }
-    char line[384], u_esc[192];
+    auto is_hex = [](const char *s, size_t max_len) {
+        if (!s || !s[0]) return false;
+        size_t n = 0;
+        for (; s[n]; n++) {
+            char c = s[n];
+            if (n >= max_len || !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                return false;
+        }
+        return true;
+    };
+    if (!is_hex(en2_hex, 64) || !is_hex(ntime_hex, 8) || !is_hex(nonce_hex, 8)) return false;
+    char line[384], u_esc[192], j_esc[80];
     json_escape(settings::get().pools[i].user, u_esc, sizeof(u_esc));
+    json_escape(job_id, j_esc, sizeof(j_esc));
     if (version_hex && version_hex[0]) {
         uint32_t ver = (uint32_t) strtoul(version_hex, NULL, 16) & vmask;
         snprintf(line, sizeof(line),
                  "{\"id\":%lu,\"method\":\"mining.submit\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%08lx\"]}\n",
-                 (unsigned long) sid, u_esc, job_id, en2_hex, ntime_hex, nonce_hex, (unsigned long) ver);
+                 (unsigned long) sid, u_esc, j_esc, en2_hex, ntime_hex, nonce_hex, (unsigned long) ver);
     } else {
         snprintf(line, sizeof(line),
                  "{\"id\":%lu,\"method\":\"mining.submit\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"]}\n",
-                 (unsigned long) sid, u_esc, job_id, en2_hex, ntime_hex, nonce_hex);
+                 (unsigned long) sid, u_esc, j_esc, en2_hex, ntime_hex, nonce_hex);
     }
     return send_line(p, line);
 }

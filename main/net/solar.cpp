@@ -39,9 +39,10 @@ static float full_w()
     return w ? (float) w : gates::max_power();
 }
 
-static bool fetch_val(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len)
+static bool fetch_val(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len,
+                      http::Session *hs = nullptr)
 {
-    char *body = http::get(url, BODY_MAX, 8000, true);
+    char *body = hs ? hs->get(url, BODY_MAX, 8000, true) : http::get(url, BODY_MAX, 8000, true);
     if (!body) {
         snprintf(err, err_len, "The URL didn't answer");
         return false;
@@ -58,30 +59,39 @@ static bool fetch_val(const char *url, const char *path, bool invert, float *out
     return true;
 }
 
-static bool fetch(const char *url, const char *path, bool invert)
+static bool fetch(http::Session &hs, const char *url, const char *path, bool invert)
 {
-    return fetch_val(url, path, invert, &s_export, s_err, sizeof(s_err));
+    return fetch_val(url, path, invert, &s_export, s_err, sizeof(s_err), &hs);
 }
 
 static void solar_task(void *)
 {
     uint32_t switched_s = 0;
+    http::Session hs;
+    char last_url[128] = "";
     while (true) {
         const Settings &c = settings::get();
         if (!c.solar_on || !c.solar_url[0]) {
+            hs.reset();
+            last_url[0] = 0;
             s_low = false;
             s_export = s_avail = NAN;
             s_read_s = 0;
             s_err[0] = 0;
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30000));
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             continue;
         }
         if (!wifi::connected()) {
+            hs.reset();
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
             continue;
         }
+        if (strcmp(c.solar_url, last_url) != 0) {
+            hs.reset();
+            snprintf(last_url, sizeof(last_url), "%s", c.solar_url);
+        }
         const uint32_t up = g_state.uptime_s;
-        if (fetch(c.solar_url, c.solar_path, c.solar_invert)) {
+        if (fetch(hs, c.solar_url, c.solar_path, c.solar_invert)) {
             s_read_s = up;
             s_err[0] = 0;
         } else {

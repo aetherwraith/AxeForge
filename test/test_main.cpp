@@ -8,6 +8,7 @@
 
 #include <string>
 
+#include "core/fancurve.h"
 #include "core/json_util.h"
 #include "esp_log.h"
 #include "fake_tps546.h"
@@ -496,6 +497,42 @@ static void test_tps546_refused_limit()
     CHECK(g_esp_log.find("IOUT_OC_FAULT_LIMIT") != std::string::npos);
 }
 
+static void test_fancurve()
+{
+    CHECK(fancurve::valid("45:30,55:45,65:75,72:100"));
+    CHECK(fancurve::valid("50:40"));
+    CHECK(!fancurve::valid(""));
+    CHECK(!fancurve::valid("60:50,55:60"));  // non-rising temps
+    CHECK(!fancurve::valid("15:30,55:60"));  // temp < 20
+    CHECK(!fancurve::valid("45:5,55:60"));   // duty < 10
+    CHECK(!fancurve::valid("45:30,50:40,55:50,60:60,65:70"));  // > 4 points
+    CHECK_NEAR(fancurve::duty("40:20,60:80", 30.0f), 20.0, 0.01);
+    CHECK_NEAR(fancurve::duty("40:20,60:80", 50.0f), 50.0, 0.01);
+    CHECK_NEAR(fancurve::duty("40:20,60:80", 70.0f), 80.0, 0.01);
+    CHECK(isnan(fancurve::duty("bad", 50.0f)));
+    CHECK(isnan(fancurve::duty("40:20,60:80", NAN)));
+}
+
+static void test_json_helpers()
+{
+    cJSON *j = json_parse("{\"a\":{\"b\":[10,{\"v\":\"42.5\"}]}}");
+    CHECK(j != nullptr);
+    CHECK_NEAR(json_number(json_walk(j, "a.b.0")), 10.0, 0.01);
+    CHECK_NEAR(json_number(json_walk(j, "a.b.1.v")), 42.5, 0.01);
+    CHECK(isnan(json_number(json_walk(j, "a.b.9"))));
+    cJSON_Delete(j);
+
+    char esc[32];
+    json_escape("a\"b\\c\n", esc, sizeof(esc));
+    CHECK(strcmp(esc, "a\\\"b\\\\c\\n") == 0);
+
+    char buf[10];
+    size_t n = 0;
+    buf_printf(buf, sizeof(buf), n, "hello ");
+    buf_printf(buf, sizeof(buf), n, "world!");
+    CHECK(n == 9 && strcmp(buf, "hello wor") == 0);
+}
+
 int main()
 {
     test_hex();
@@ -508,6 +545,8 @@ int main()
     test_hostile_coinbase();
     test_bad_extranonce2_size();
     test_json_depth();
+    test_fancurve();
+    test_json_helpers();
     test_sv2_targets();
     test_sv2_frames();
     test_sv2_noise_chunks();

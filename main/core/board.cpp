@@ -422,6 +422,7 @@ Error check_faults()
 {
     if (!s_powered) return Error::None;
     uint8_t sb = s_rev7 ? tps546::status_byte() : tps53647::status_byte();
+    if (sb == 0x00) return Error::None;
     uint8_t si = s_rev7 ? tps546::status_iout() : tps53647::status_iout();
     uint8_t sv = s_rev7 ? tps546::status_vout() : tps53647::status_vout();
     uint8_t sn = s_rev7 ? tps546::status_input() : tps53647::status_input();

@@ -321,6 +321,10 @@ void read_telemetry()
     const bool has_diode = s_tps;
 #endif
     bool diodes = has_diode && s_powered && esp_timer_get_time() - s_powered_at > DIODE_GRACE_US;
+    float diode_t[CHIP_DIODES];
+    if (diodes) {
+        for (int d = 0; d < CHIP_DIODES; d++) diode_t[d] = temp::chip_diode(d);
+    }
     float tmax = 0;
     bool ok = board_ok;
     for (int i = 0; i < AF_NUM_ASICS; i++) {
@@ -328,7 +332,7 @@ void read_telemetry()
         bool own;
         if (diodes) {
             // chips are split evenly over the diodes, in chain order
-            t = temp::chip_diode(i * CHIP_DIODES / AF_NUM_ASICS);
+            t = diode_t[i * CHIP_DIODES / AF_NUM_ASICS];
             own = AF_NUM_ASICS <= CHIP_DIODES;
             if (isnan(t)) ok = false;
         } else {
@@ -350,8 +354,10 @@ void read_telemetry()
         g_state.vr_temp_ok = !isnan(vr);
         g_state.vr_temp = g_state.vr_temp_ok ? vr : 0;
         if (!s_powered) return;
+#if !AF_INA260
         float v = tps546::vin();
         if (!isnan(v)) g_state.vin = v;
+#endif
         float vo = tps546::vout();
         if (!isnan(vo)) g_state.vout = vo;  // a failed read keeps the last value
         float io = tps546::iout();
@@ -396,7 +402,9 @@ Error check_faults()
         if (g_state.vin > 0.5f && g_state.vin < MIN_VIN_5V) return Error::PsuFault;
         return Error::None;
     }
-    return board_common::check_pmbus_faults(tps546::status_byte(), tps546::status_iout(), tps546::status_vout(),
+    uint8_t sb = tps546::status_byte();
+    if (sb == 0x00) return Error::None;
+    return board_common::check_pmbus_faults(sb, tps546::status_iout(), tps546::status_vout(),
                                             tps546::status_input(), tps546::status_temp());
 }
 
