@@ -1,3 +1,5 @@
 unit_tests
+unit_tests_bm1397
 *.o
 gen/
+gen_bm1397/

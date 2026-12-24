@@ -137,7 +137,7 @@ namespace plug {
 void start()
 {
     // PSRAM stack: HTTP only, no flash writes
-    xTaskCreatePinnedToCoreWithCaps(plug_task, "plug", 6144, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(plug_task, "plug", 8192, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 }
 
 void refresh_now()

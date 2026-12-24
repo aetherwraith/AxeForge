@@ -83,3 +83,15 @@ Ideas and enhancements beyond the current feature set:
     - Maintain a compact 16-bucket log₂ histogram of verified ASIC shares on the Pools tab and LCD to visualize solo-mining distribution and catch silent high-difficulty share drops.
 34. **Stratum V1 `client.reconnect` & Self-Signed TLS Fingerprint Pinning**
     - Handle pool-initiated `client.reconnect` gracefully and allow per-pool SHA-256 cert pinning for self-signed LAN Stratum-TLS proxies (Datum, local Public-Pool/CKPool).
+35. **Pre-Hashed Coinbase Midstate (`work.cpp`)**
+    - Precompute the SHA-256 midstate of all full 64-byte blocks of `coinb1 + en1` once per template and stream only `(tail, en2, coinb2)` to slash per-job CPU hashing overhead on large OCEAN/multi-output coinbases.
+36. **PSU Idle-Voltage & DC Cable-Resistance (`mOhm`) Sensing on TPS546 Boards**
+    - Sample `tps546::read_vin()` while `!s_powered` on Bitaxe Gamma/Supra/Hex so `psu::tick()` computes real input cable/connector resistance (`mOhm`) and warns on loose barrel/XT30 connectors before they heat up.
+37. **Effective-Hashrate Pool Ranking & Reject-Reason Breakdown (`pools.cpp`)**
+    - Classify Stratum V1/V2 rejects (`stale`, `low_diff`, `duplicate`, `job_not_found`, `other`), measure `clean_job -> first_asic_job` dispatch latency, and rank auto-selected pools by effective accepted hashrate (`accepted_work * (1 - stale_rate)`).
+38. **Power-Neutral Per-Chip Thermal Balancing (`tuner.cpp`)**
+    - On multi-chip boards with per-chip die sensors, shift `+12 MHz` to cool chips and `-12 MHz` from the hottest chip during watch mode to equalize die temperatures across the heatsink and unlock higher total TH/s before hitting the thermal ceiling.
+39. **Swarm Subnet-Aware Discovery & Consolidated Rollout UI (`swarm.cpp`, `index.html`)**
+    - Read the active netif's actual netmask instead of hardcoding `/24` during Swarm scans, and merge the overlapping Swarm `Miners` and `Bulk actions` cards into one streamlined control panel.
+40. **Partitioned Proxy Extranonce Namespace (`work.cpp`, `proxy.cpp`)**
+    - Reserve the high nibble of `extranonce2` (`0x00..0x7f` local miner, `0x80..0x83` LAN proxy clients) to guarantee zero nonce overlap even on 2-byte `en2_len` pools, with per-client idle disconnect timeouts.

@@ -96,9 +96,10 @@ void load()
         size_t len = 0;
         if (nvs_get_str(h, "layout", NULL, &len) == ESP_OK && len > 2) {
             char *buf = (char *) malloc(len);
-            nvs_get_str(h, "layout", buf, &len);
-            loaded = normalize(buf);
-            free(buf);
+            if (buf) {
+                if (nvs_get_str(h, "layout", buf, &len) == ESP_OK) loaded = normalize(buf);
+                free(buf);
+            }
         }
         nvs_close(h);
     }

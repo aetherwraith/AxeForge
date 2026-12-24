@@ -9,6 +9,7 @@
 
 static int parse(const char *s, int t[MAX_POINTS], int p[MAX_POINTS])
 {
+    if (!s) return 0;
     int n = 0;
     while (*s && n < MAX_POINTS) {
         char *e;
@@ -23,8 +24,12 @@ static int parse(const char *s, int t[MAX_POINTS], int p[MAX_POINTS])
         p[n] = (int) b;
         n++;
         s = e;
-        if (*s == ',') s++;
-        else if (*s) return 0;
+        if (*s == ',') {
+            s++;
+            if (!*s) return 0;  // reject trailing comma
+        } else if (*s) {
+            return 0;
+        }
     }
     return *s ? 0 : n;
 }
@@ -40,17 +45,13 @@ bool valid(const char *s)
 float duty(const char *s, float temp)
 {
     if (!s || isnan(temp)) return NAN;
-    static char s_last[48];
-    static int s_t[MAX_POINTS], s_p[MAX_POINTS], s_n = -1;
-    if (s_n < 0 || strcmp(s_last, s) != 0) {
-        snprintf(s_last, sizeof(s_last), "%s", s);
-        s_n = parse(s, s_t, s_p);
-    }
-    if (s_n < 1) return NAN;
-    if (temp <= s_t[0]) return s_p[0];
-    for (int i = 1; i < s_n; i++)
-        if (temp <= s_t[i]) return s_p[i - 1] + (s_p[i] - s_p[i - 1]) * (temp - s_t[i - 1]) / (float) (s_t[i] - s_t[i - 1]);
-    return s_p[s_n - 1];
+    int t[MAX_POINTS], p[MAX_POINTS];
+    int n = parse(s, t, p);
+    if (n < 1) return NAN;
+    if (temp <= t[0]) return p[0];
+    for (int i = 1; i < n; i++)
+        if (temp <= t[i]) return p[i - 1] + (p[i] - p[i - 1]) * (temp - t[i - 1]) / (float) (t[i] - t[i - 1]);
+    return p[n - 1];
 }
 
 }

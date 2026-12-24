@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 #include "nvs.h"
 
 #include "core/board.h"
@@ -45,52 +46,59 @@ static struct Store {
 static double s_t, s_d, s_o;
 static int s_n, s_on, s_minutes, s_mining_minutes;
 static int s_powered_min = 0;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void save()
 {
+    Store copy;
+    portENTER_CRITICAL(&s_mux);
+    copy = s_st;
+    portEXIT_CRITICAL(&s_mux);
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "st", &s_st, sizeof(s_st));
+    nvs_set_blob(h, "st", &copy, sizeof(copy));
     nvs_commit(h);
     nvs_close(h);
 }
 
 static void start_over(float ref_w)
 {
+    portENTER_CRITICAL(&s_mux);
     memset(&s_st, 0, sizeof(s_st));
     s_st.magic = MAGIC;
     s_st.ref_w = ref_w;
     s_st.base.o = NAN;
+    portEXIT_CRITICAL(&s_mux);
     save();
 }
 
-static Day window_mean()
+static Day window_mean_of(const Store &st)
 {
     Day m = {0, 0, 0};
     int no = 0;
-    for (int i = 0; i < s_st.n; i++) {
-        m.t += s_st.win[i].t;
-        m.d += s_st.win[i].d;
-        if (!isnan(s_st.win[i].o)) {
-            m.o += s_st.win[i].o;
+    for (int i = 0; i < st.n; i++) {
+        m.t += st.win[i].t;
+        m.d += st.win[i].d;
+        if (!isnan(st.win[i].o)) {
+            m.o += st.win[i].o;
             no++;
         }
     }
-    if (s_st.n) {
-        m.t /= s_st.n;
-        m.d /= s_st.n;
+    if (st.n) {
+        m.t /= st.n;
+        m.d /= st.n;
     }
     m.o = no ? m.o / no : NAN;
     return m;
 }
 
 // Drift against the baseline, with what the outdoor temperature explains taken out.
-static void drift(float *dt, float *dd)
+static void drift_of(const Store &st, float *dt, float *dd)
 {
-    Day c = window_mean();
-    float room = !isnan(c.o) && !isnan(s_st.base.o) ? (c.o - s_st.base.o) * ROOM_PER_OUTDOOR : 0;
-    *dt = c.t - s_st.base.t - room;
-    *dd = c.d - s_st.base.d - room * FAN_PER_C;
+    Day c = window_mean_of(st);
+    float room = !isnan(c.o) && !isnan(st.base.o) ? (c.o - st.base.o) * ROOM_PER_OUTDOOR : 0;
+    *dt = c.t - st.base.t - room;
+    *dd = c.d - st.base.d - room * FAN_PER_C;
 }
 
 static void close_day()
@@ -107,33 +115,45 @@ static void close_day()
     s_st.off_days = 0;
     Day d = {(float) (s_t / s_n), (float) (s_d / s_n), s_on > s_n / 2 ? (float) (s_o / s_on) : NAN};
     if (s_st.base_days < BASELINE_DAYS) {
+        portENTER_CRITICAL(&s_mux);
         int k = s_st.base_days;
         s_st.base.t = (s_st.base.t * k + d.t) / (k + 1);
         s_st.base.d = (s_st.base.d * k + d.d) / (k + 1);
         if (!isnan(d.o)) s_st.base.o = isnan(s_st.base.o) || k == 0 ? d.o : (s_st.base.o * k + d.o) / (k + 1);
         s_st.base_days++;
-        ESP_LOGI(TAG, "baseline day %u of %d: chips %.1f C, fan %.0f%%", s_st.base_days, BASELINE_DAYS, d.t, d.d);
+        uint8_t bd = s_st.base_days;
+        portEXIT_CRITICAL(&s_mux);
+        ESP_LOGI(TAG, "baseline day %u of %d: chips %.1f C, fan %.0f%%", bd, BASELINE_DAYS, d.t, d.d);
     } else {
+        portENTER_CRITICAL(&s_mux);
         s_st.win[s_st.head] = d;
         s_st.head = (s_st.head + 1) % WINDOW_DAYS;
         if (s_st.n < WINDOW_DAYS) s_st.n++;
-        if (s_st.n >= 3) {
+        Store snap = s_st;
+        portEXIT_CRITICAL(&s_mux);
+        if (snap.n >= 3) {
             float dt, dd;
-            drift(&dt, &dd);
-            Day c = window_mean();
+            drift_of(snap, &dt, &dd);
+            Day c = window_mean_of(snap);
             bool dirty = dd >= WARN_FAN_PCT || dt >= WARN_TEMP_C;
             ESP_LOGI(TAG, "week vs baseline: chips %+.1f C, fan %+.0f points%s", dt, dd, dirty ? ": clean the heatsink" : "");
-            if (dirty && !s_st.warned) {
+            if (dirty && !snap.warned) {
+                portENTER_CRITICAL(&s_mux);
                 s_st.warned = true;
+                portEXIT_CRITICAL(&s_mux);
                 notify::post(NOTIFY_MAINTENANCE,
                              "time to clean the heatsink. The chips have been running %.0f C warmer than usual for a week "
                              "at the same power, and the fan is working harder to keep up (%.0f%% now, %.0f%% when it was "
                              "clean). Room temperature doesn't explain it, so it's most likely dust on the heatsink or "
                              "fan. Switch the miner off, blow the dust out of the heatsink and fan, then press \"Done, I "
                              "cleaned it\" on the dashboard.",
-                             dt > 0 ? dt : 0, c.d, s_st.base.d);
+                             dt > 0 ? dt : 0, c.d, snap.base.d);
             }
-            if (!dirty && dt < WARN_TEMP_C / 2 && dd < WARN_FAN_PCT / 2) s_st.warned = false;
+            if (!dirty && dt < WARN_TEMP_C / 2 && dd < WARN_FAN_PCT / 2) {
+                portENTER_CRITICAL(&s_mux);
+                s_st.warned = false;
+                portEXIT_CRITICAL(&s_mux);
+            }
         }
     }
     save();
@@ -199,28 +219,41 @@ void reset()
 
 State state()
 {
-    if (s_st.base_days < BASELINE_DAYS || s_st.n < 3) return State::Learning;
+    Store st;
+    portENTER_CRITICAL(&s_mux);
+    st = s_st;
+    portEXIT_CRITICAL(&s_mux);
+    if (st.base_days < BASELINE_DAYS || st.n < 3) return State::Learning;
     float dt, dd;
-    drift(&dt, &dd);
+    drift_of(st, &dt, &dd);
     return dd >= WARN_FAN_PCT || dt >= WARN_TEMP_C ? State::Dirty : State::Ok;
 }
 
 cJSON *json()
 {
+    Store st;
+    portENTER_CRITICAL(&s_mux);
+    st = s_st;
+    portEXIT_CRITICAL(&s_mux);
     cJSON *r = cJSON_CreateObject();
-    State st = state();
-    cJSON_AddStringToObject(r, "state", st == State::Dirty ? "dirty" : st == State::Ok ? "ok" : "learning");
-    cJSON_AddNumberToObject(r, "baseDays", s_st.base_days);
-    cJSON_AddNumberToObject(r, "weekDays", s_st.n);
-    cJSON_AddNumberToObject(r, "refW", roundf(s_st.ref_w));
-    if (s_st.base_days) {
-        cJSON_AddNumberToObject(r, "baseTemp", roundf(s_st.base.t * 10) / 10);
-        cJSON_AddNumberToObject(r, "baseFan", roundf(s_st.base.d));
-    }
-    if (s_st.n) {
-        Day c = window_mean();
+    State sv = State::Learning;
+    if (st.base_days >= BASELINE_DAYS && st.n >= 3) {
         float dt, dd;
-        drift(&dt, &dd);
+        drift_of(st, &dt, &dd);
+        sv = dd >= WARN_FAN_PCT || dt >= WARN_TEMP_C ? State::Dirty : State::Ok;
+    }
+    cJSON_AddStringToObject(r, "state", sv == State::Dirty ? "dirty" : sv == State::Ok ? "ok" : "learning");
+    cJSON_AddNumberToObject(r, "baseDays", st.base_days);
+    cJSON_AddNumberToObject(r, "weekDays", st.n);
+    cJSON_AddNumberToObject(r, "refW", roundf(st.ref_w));
+    if (st.base_days) {
+        cJSON_AddNumberToObject(r, "baseTemp", roundf(st.base.t * 10) / 10);
+        cJSON_AddNumberToObject(r, "baseFan", roundf(st.base.d));
+    }
+    if (st.n) {
+        Day c = window_mean_of(st);
+        float dt, dd;
+        drift_of(st, &dt, &dd);
         cJSON_AddNumberToObject(r, "temp", roundf(c.t * 10) / 10);
         cJSON_AddNumberToObject(r, "fan", roundf(c.d));
         cJSON_AddNumberToObject(r, "dTemp", roundf(dt * 10) / 10);

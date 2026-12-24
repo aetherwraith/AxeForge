@@ -633,6 +633,11 @@ void build()
 void on_button(int index)
 {
     s_last_input_ms = lv_tick_get();
+    if (x_cel) {
+        lv_obj_del(x_cel);
+        x_cel = nullptr;
+        return;
+    }
     show_page(s_page + (index == 0 ? 1 : -1));
 }
 
@@ -641,7 +646,7 @@ int current_page() { return s_page; }
 void on_long_press(int index)
 {
     if (index == 0) {
-        s_backlight = !s_backlight;
+        s_backlight = display::is_asleep();
         display::set_brightness(s_backlight ? settings::get().brightness : 0);
     } else {
         tuner::restart();

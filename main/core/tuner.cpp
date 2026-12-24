@@ -247,8 +247,10 @@ static Result measure(int warmup_s, int window_s, float max_err, float max_chip_
         if (g_state.vr_temp > r.vrmax) r.vrmax = g_state.vr_temp;
         if (g_state.pin > r.pmax) r.pmax = g_state.pin;
         if (t >= warmup_s) {
-            psum += g_state.pin;
-            pn++;
+            if (!isnan(g_state.pin) && g_state.pin > 0) {
+                psum += g_state.pin;
+                pn++;
+            }
             float cw = g_state.vout * g_state.iout;
             if (!isnan(cw) && g_state.vout > 0.3f && g_state.iout > 0.1f) {
                 csum += cw;
@@ -324,7 +326,7 @@ static bool fan_has_headroom(bool vr_hot = false)
 {
     const Settings &c = settings::get();
     if (g_state.quiet) return false;
-    if (vr_hot) return c.fan_mode[1] == 0 && g_state.fan_duty[1] < 90;
+    if (vr_hot && g_state.fan_present[1]) return c.fan_mode[1] == 0 && g_state.fan_duty[1] < 90;
     return c.fan_mode[0] == 0 && g_state.fan_pct < 90;
 }
 
@@ -690,8 +692,9 @@ static void tuner_task(void *)
                 if (r.verdict == Verdict::Aborted) break;
                 if (r.verdict == Verdict::Stable && r.ghs > 1.0f && r.pavg > 0.1f && r.err <= 3.0f) {
                     float jth = r.pavg / (r.ghs / 1000.0f);
+                    uint16_t actual_mv = board::core_mv();
                     if (tmp_n == 0 || r.ghs > tmp[tmp_n - 1].ghs)
-                        tmp[tmp_n++] = {actual_f, mv, r.ghs, r.pavg, jth, r.err};
+                        tmp[tmp_n++] = {actual_f, actual_mv, r.ghs, r.pavg, jth, r.err};
                 }
                 if (r.verdict == Verdict::Thermal || r.verdict == Verdict::Power) break;
                 if (actual_f < f) break;  // held below f
@@ -776,19 +779,24 @@ static void tuner_task(void *)
             set_offsets(cfg.chip_off);  // back from manual mode: the saved per-chip clocks again
             apply(cfg.tuned_freq, cfg.tuned_mv);
             best_f = held(cfg.tuned_freq);
-            best_mv = cfg.tuned_mv;
+            best_mv = board::core_mv();
         }
 
         // Phase 3: watch. Back off one step if the point stops being stable.
         g_state.tuner.phase = TunerPhase::Locked;
         g_state.tuner.best_freq = best_f;
         g_state.tuner.best_mv = best_mv;
+        bool pending_lock = false;
         while (!should_abort()) {
             snprintf(g_state.tuner.note, sizeof(g_state.tuner.note), "Locked %u MHz @ %u mV", best_f, best_mv);
             Result r = measure(0, WATCH_WINDOW_S, WATCH_MAX_ERR_PCT, WATCH_WORST_CHIP_PCT);
             if (r.verdict == Verdict::Aborted) break;
             peaks(r);
             if (r.verdict == Verdict::Stable) {
+                if (pending_lock) {
+                    lock_point(best_f, best_mv, r.ghs);
+                    pending_lock = false;
+                }
                 if (r.ghs > 0) g_state.tuner.best_ghs = r.ghs;
                 int slow = slow_raised_chip(best_f);
                 if (slow >= 0) lower_chip(slow, "Slow");
@@ -802,11 +810,12 @@ static void tuner_task(void *)
                                  best_f);
                         ESP_LOGI(TAG, "%s", g_state.tuner.note);
                         apply(best_f, best_mv);
-                        lock_point(best_f, best_mv, r.ghs);
+                        pending_lock = true;  // persist only after it proves stable over a watch window
                     }
                 }
                 continue;
             }
+            pending_lock = false;
             int wc = -1;
             miner::window_worst_chip_err(&wc);
             if (r.verdict == Verdict::Errors && wc >= 0 && wc < AF_NUM_ASICS && cfg.chip_off[wc] > 0) {

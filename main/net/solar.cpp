@@ -72,21 +72,57 @@ static bool configured(const Settings &c)
     return c.solar_host[0] && (c.solar_type != 7 || c.solar_path[0]);
 }
 
-static bool fetch_val(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len)
+static void build_url(uint8_t type, const char *host, const char *custom_url, const char *path, char *out, size_t out_len)
 {
-    char *body = http::get(url, BODY_MAX, 8000, true);
-    if (!body) {
-        snprintf(err, err_len, "The URL didn't answer");
+    const Source &src = SOURCES[type < N_SOURCES ? type : 0];
+    if (!type) {
+        snprintf(out, out_len, "%s", custom_url ? custom_url : "");
+        return;
+    }
+    const char *h = host ? host : "";
+    const char *pre = strstr(h, "://") ? "" : "http://";
+    // APsystems EZ1 defaults to :8050, but don't append :8050 if the host already includes a port
+    if (type == 1) {
+        const char *after_scheme = strstr(h, "://");
+        const char *host_part = after_scheme ? after_scheme + 3 : h;
+        if (strchr(host_part, ':')) {
+            snprintf(out, out_len, "%s%s/getOutputData", pre, h);
+            return;
+        }
+    }
+    snprintf(out, out_len, src.url, pre, h, path ? path : "");
+}
+
+static bool extract_watts(uint8_t type, const char *custom_path, bool custom_invert, const char *body, float *out_w,
+                          char *err, size_t err_len)
+{
+    const Source &src = SOURCES[type < N_SOURCES ? type : 0];
+    const char *path = type ? src.path : (custom_path ? custom_path : "");
+    cJSON *j = json_parse(body);
+    if (!j) {
+        snprintf(err, err_len, "Invalid JSON response");
         return false;
     }
-    cJSON *j = json_parse(body);
-    free(body);
     float v = json_number(json_walk(j, path));
+    if (src.path2) {
+        const float v2 = json_number(json_walk(j, src.path2));
+        if (src.add) {
+            if (isnan(v)) v = v2;
+            else if (!isnan(v2)) v += v2;
+        } else if (isnan(v)) {
+            v = v2;
+        }
+    }
+    if (type == 7) {
+        cJSON *u = json_walk(j, "attributes.unit_of_measurement");
+        if (cJSON_IsString(u) && !strcmp(u->valuestring, "kW")) v *= 1000;
+    }
     cJSON_Delete(j);
     if (isnan(v)) {
         snprintf(err, err_len, "No number at \"%.40s\"", path);
         return false;
     }
+    const bool invert = type == 0 || type == 7 ? custom_invert : src.import_pos;
     *out_w = invert ? -v : v;
     return true;
 }
@@ -97,13 +133,7 @@ static bool fetch(http::Session &hs, const Settings &c)
     static uint32_t s_who = 0;         // which one that was
     const Source &src = source();
     char url[256];
-    const char *path = c.solar_type ? src.path : c.solar_path;
-    if (!c.solar_type) {
-        snprintf(url, sizeof(url), "%s", c.solar_url);
-    } else {
-        const char *pre = strstr(c.solar_host, "://") ? "" : "http://";
-        snprintf(url, sizeof(url), src.url, pre, c.solar_host, c.solar_path);
-    }
+    build_url(c.solar_type, c.solar_host, c.solar_url, c.solar_path, url, sizeof(url));
     uint32_t who = 5381;
     for (const char *p = url; *p; p++) who = who * 33 + (uint8_t) *p;
     if (who != s_who) { s_who = who; s_answered_s = 0; hs.reset(); }
@@ -123,28 +153,12 @@ static bool fetch(http::Session &hs, const Settings &c)
         snprintf(s_err, sizeof(s_err), c.solar_type == 7 ? "Home Assistant refused the token or didn't answer" : "It didn't answer");
         return false;
     }
-    cJSON *j = json_parse(body);
+    float out_w = NAN;
+    bool ok = extract_watts(c.solar_type, c.solar_path, c.solar_invert, body, &out_w, s_err, sizeof(s_err));
     free(body);
-    float v = json_number(json_walk(j, path));
-    if (src.path2) {
-        const float v2 = json_number(json_walk(j, src.path2));
-        if (src.add) v += isnan(v2) ? 0 : v2;
-        else if (isnan(v)) v = v2;
-    }
-    if (c.solar_type == 7) {
-        // the entity may count in kW
-        cJSON *u = json_walk(j, "attributes.unit_of_measurement");
-        if (cJSON_IsString(u) && !strcmp(u->valuestring, "kW")) v *= 1000;
-    }
-    cJSON_Delete(j);
-    if (isnan(v)) {
-        snprintf(s_err, sizeof(s_err), "No number at \"%.40s\"", path);
-        return false;
-    }
+    if (!ok) return false;
     s_answered_s = g_state.uptime_s ? g_state.uptime_s : 1;
-    // the switch in the form is for the types whose sign AxeForge can't know
-    const bool invert = c.solar_type == 0 || c.solar_type == 7 ? c.solar_invert : src.import_pos;
-    s_export = invert ? -v : v;
+    s_export = out_w;
     return true;
 }
 
@@ -170,7 +184,7 @@ static void solar_task(void *)
         }
         const uint32_t up = g_state.uptime_s;
         if (fetch(hs, c)) {
-            s_read_s = up;
+            s_read_s = up ? up : 1;
             s_err[0] = 0;
         } else {
             ESP_LOGW(TAG, "%s", s_err);
@@ -202,7 +216,7 @@ namespace solar {
 void start()
 {
     // PSRAM stack: HTTP only, no flash writes (the monitor writes the History)
-    xTaskCreatePinnedToCoreWithCaps(solar_task, "solar", 6144, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(solar_task, "solar", 8192, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 }
 
 void refresh_now()
@@ -225,13 +239,33 @@ bool want_pause()
 
 float export_w() { return s_export; }
 
-bool test(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len)
+bool test(uint8_t type, const char *host, const char *url_in, const char *path, const char *token, bool invert,
+          float *out_w, char *err, size_t err_len)
 {
-    if (!url || !url[0]) {
+    if (type >= N_SOURCES) type = 0;
+    if (!type && (!url_in || !url_in[0])) {
         snprintf(err, err_len, "No solar URL provided");
         return false;
     }
-    return fetch_val(url, path ? path : "", invert, out_w, err, err_len);
+    if (type && (!host || !host[0])) {
+        snprintf(err, err_len, "No solar device address provided");
+        return false;
+    }
+    if (type == 7 && (!path || !path[0])) {
+        snprintf(err, err_len, "No Home Assistant entity provided");
+        return false;
+    }
+    char url[256];
+    build_url(type, host, url_in, path, url, sizeof(url));
+    const char *bearer = (type == 7 && token && token[0]) ? token : nullptr;
+    char *body = http::get(url, BODY_MAX, 8000, true, bearer);
+    if (!body) {
+        snprintf(err, err_len, type == 7 ? "Home Assistant refused the token or didn't answer" : "The URL didn't answer");
+        return false;
+    }
+    bool ok = extract_watts(type, path, invert, body, out_w, err, err_len);
+    free(body);
+    return ok;
 }
 
 cJSON *json()

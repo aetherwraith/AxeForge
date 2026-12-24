@@ -127,15 +127,23 @@ static bool fetch(const Settings &cfg)
     return true;
 }
 
-static void weather_task(void *)
-{
-    while (!wifi::connected()) vTaskDelay(pdMS_TO_TICKS(1000));
+static bool s_sntp_started = false;
 
+static void init_sntp()
+{
+    if (s_sntp_started) return;
+    s_sntp_started = true;
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, "pool.ntp.org");
     esp_sntp_setservername(1, "time.google.com");
     sntp_set_time_sync_notification_cb(on_time_sync);
     esp_sntp_init();
+}
+
+static void weather_task(void *)
+{
+    while (!wifi::connected()) vTaskDelay(pdMS_TO_TICKS(1000));
+    init_sntp();
     // HTTPS checks the certificate's dates: on a clock still at 1970 the first
     // request fails ("Failed to verify peer certificate"). Wait for the time, briefly.
     for (int i = 0; i < 15 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(1000));
@@ -166,8 +174,10 @@ static void weather_task(void *)
 
 namespace weather {
 
+void start_sntp() { init_sntp(); }
+
 // PSRAM stack: HTTPS only, the one settings change goes through save_later()
-void start() { xTaskCreatePinnedToCoreWithCaps(weather_task, "weather", 6144, NULL, 3, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM); }
+void start() { xTaskCreatePinnedToCoreWithCaps(weather_task, "weather", 8192, NULL, 3, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM); }
 
 void refresh_now()
 {

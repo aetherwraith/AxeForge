@@ -2,12 +2,14 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "asic/bm13xx.h"
 #include "core/board.h"
 #include "core/board_config.h"
 #include "core/dust.h"
@@ -194,6 +196,8 @@ static void monitor_task(void *)
     int bear_low[2] = {0, 0};
     bool bear_warned[2] = {false, false};
     bool was_powered = false;
+    uint8_t last_duty[2] = {255, 255};
+    uint8_t pause_duty[2] = {255, 255};
     bool price_paused = s_start_paused;  // chips off on purpose: price limit, or the Bitair's panel
     int resume_fails = 0, resume_wait = 0;
     char why[64];
@@ -248,7 +252,11 @@ static void monitor_task(void *)
                 if (!g_state.fan_present[i]) ESP_LOGW(TAG, "fan header %d: nothing connected (0 rpm since boot)", i + 1);
         }
 
-        if (!board::is_powered()) powered_s = vout_low = 0, was_powered = false;
+        if (!board::is_powered()) {
+            powered_s = vout_low = 0;
+            was_powered = false;
+            last_duty[0] = last_duty[1] = 255;
+        }
         if (board::is_powered()) {
             if (!was_powered) kick[0] = kick[1] = FAN_START_KICK_S;  // start from a firm spin
             was_powered = true;
@@ -266,12 +274,13 @@ static void monitor_task(void *)
             a = asic_pi.update(g_state.temp_ok ? g_state.chip_temp_max : -1, pi_tgt, floor_a);
             float v = vr_pi.update(g_state.vr_temp_ok ? g_state.vr_temp : -1, VR_FAN_TARGET_C,
                                    fmaxf(cfg.fan_min_pct, fan_floor[1]));
+            const bool shared_vr_fan =
 #if AF_HEX_FAMILY
-            // both Hex fans blow across chips and regulator alike
-            float duty[2] = {v > a ? v : a, v > a ? v : a};
+                true;
 #else
-            float duty[2] = {a, v > a ? v : a};  // header 1: ASIC fan, header 2: VR fan
+                !g_state.fan_present[1];
 #endif
+            float duty[2] = {shared_vr_fan && v > a ? v : a, v > a ? v : a};
             // manual headers hold their duty, except when the miner needs the air:
             // lost sensors and the last few degrees before a ceiling always mean 100 %
             for (int i = 0; i < 2; i++)
@@ -284,24 +293,26 @@ static void monitor_task(void *)
                 if (isnan(c)) continue;  // unreadable curve: the temperature loop stays
                 float fl = fmaxf(cfg.fan_min_pct, fan_floor[i]);
                 if (c < fl) c = fl;
-                duty[i] = i == 1 && v > c ? v : c;
+                duty[i] = (i == 1 || shared_vr_fan) && v > c ? v : c;
             }
             // quiet hours cap the fans; the boosts below still win near a ceiling
             if (g_state.quiet && sensors_ok)
                 for (int i = 0; i < 2; i++)
                     if (duty[i] > quiet::fan_cap_pct()) duty[i] = quiet::fan_cap_pct();
             if (g_state.chip_temp_max >= chip_ceil - FAN_BOOST_MARGIN_C) duty[0] = duty[1] = 100;
-            if (g_state.vr_temp >= vr_ceil - FAN_BOOST_MARGIN_C) duty[1] = 100;
+            if (g_state.vr_temp >= vr_ceil - FAN_BOOST_MARGIN_C) {
+                duty[1] = 100;
+                if (shared_vr_fan) duty[0] = 100;
+            }
             // Bitair: the fan the purifier panel asked for is the least it gets
             float panel = purifier::fan_floor_pct();
-            static uint8_t s_last_duty[2] = {255, 255};
             for (int i = 0; i < 2; i++) {
                 if (kick[i] > 0 || g_state.uptime_s < g_state.fan_test_until) duty[i] = 100;
                 if (duty[i] < panel) duty[i] = panel;
                 uint8_t d = (uint8_t) duty[i];
-                if (d != s_last_duty[i]) {
+                if (d != last_duty[i]) {
                     fan::set_pct(i, duty[i]);
-                    s_last_duty[i] = d;
+                    last_duty[i] = d;
                 }
                 g_state.fan_duty[i] = d;
             }
@@ -341,7 +352,10 @@ static void monitor_task(void *)
                 emergency(SysStatus::Fault, why);
                 continue;
             }
-            if (tick % 5 == 0) fan::check();  // re-applies the fan setup if the controller lost it
+            if (tick % 5 == 0 && !fan::check()) {
+                // controller reset itself: force PWM duty to be re-applied next tick
+                last_duty[0] = last_duty[1] = 255;
+            }
             // With one temperature sensor, a dead fan over the far chips would only
             // show up once they were already too hot.
             int stalled = -1;
@@ -398,6 +412,7 @@ static void monitor_task(void *)
             sensor_bad = sensors_ok ? 0 : sensor_bad + 1;
             if (sensor_bad >= SENSOR_LOSS_S) {
                 snprintf(why, sizeof(why), "%s temperature sensor not responding", g_state.temp_ok ? "VR" : "Chip");
+                sensor_bad = 0;
                 emergency(SysStatus::Fault, why);
                 continue;
             }
@@ -446,6 +461,8 @@ static void monitor_task(void *)
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
+                last_duty[0] = last_duty[1] = 255;
+                pause_duty[0] = pause_duty[1] = 255;
                 g_state.fan_duty[0] = g_state.fan_duty[1] = 255;  // shutdown forced 100%; force next loop to re-apply
                 g_state.status = SysStatus::Paused;
                 continue;
@@ -460,12 +477,11 @@ static void monitor_task(void *)
             // except on a Bitair whose panel can't be read, which gets full air
             float d = g_state.chip_temp_max > 45 || g_state.vr_temp > 50 ? 40 : 0;
             if (purifier::mode() == purifier::Mode::Unknown && purifier::want_off()) d = purifier::fan_floor_pct();
-            static uint8_t s_pause_duty[2] = {255, 255};
             for (int i = 0; i < 2; i++) {
                 uint8_t ud = (uint8_t) d;
-                if (ud != s_pause_duty[i]) {
+                if (ud != pause_duty[i]) {
                     fan::set_pct(i, d);
-                    s_pause_duty[i] = ud;
+                    pause_duty[i] = ud;
                 }
                 g_state.fan_duty[i] = ud;
             }
@@ -481,7 +497,8 @@ static void monitor_task(void *)
                 snprintf(g_state.fault, sizeof(g_state.fault), "%s", e == board::Error::None ? "" : board::error_text(e));
                 if (e == board::Error::None) {
                     price_paused = false;
-                    s_pause_duty[0] = s_pause_duty[1] = 255;
+                    pause_duty[0] = pause_duty[1] = 255;
+                    last_duty[0] = last_duty[1] = 255;
                     resume_fails = 0;
                     g_state.status = SysStatus::Connecting;
                     miner::pause(false);
@@ -493,6 +510,8 @@ static void monitor_task(void *)
                     // the fault retries take it from here, with their own budget: the
                     // ones used earlier in a long uptime must not leave it off for good
                     price_paused = false;
+                    pause_duty[0] = pause_duty[1] = 255;
+                    last_duty[0] = last_duty[1] = 255;
                     resume_fails = 0;
                     fault_retries = 0;
                     g_state.status = SysStatus::Fault;
@@ -511,6 +530,8 @@ static void monitor_task(void *)
                 overheat_retries++;
                 uint16_t f = board::clamp_freq((cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz) - RECOVERY_FREQ_DROP);
                 uint16_t mv = cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
+                memset(cfg.chip_off, 0, sizeof(cfg.chip_off));
+                asic::set_chip_offsets(cfg.chip_off, false);
                 ESP_LOGW(TAG, "cooled down, restarting at %u MHz (%d/%d)", f, overheat_retries, MAX_OVERHEAT_RETRIES);
                 if (board::power_up(f, mv) == board::Error::None) {
                     tuner::hold(f);  // manual mode would otherwise go straight back up
@@ -558,6 +579,8 @@ static void monitor_task(void *)
                 if (stock) {
                     lower = AF_STOCK_FREQ_MHZ;
                     mv = AF_STOCK_MV;
+                    memset(cfg.chip_off, 0, sizeof(cfg.chip_off));
+                    asic::set_chip_offsets(cfg.chip_off, false);
                     ESP_LOGW(TAG, "falling back to the stock point %u MHz / %u mV", lower, mv);
                 }
                 if (board::power_up(lower, mv) == board::Error::None) {

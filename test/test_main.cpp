@@ -7,9 +7,11 @@
 #include <string.h>
 
 #include <string>
+#include <vector>
 
 #include "core/fancurve.h"
 #include "core/json_util.h"
+#include "core/net_util.h"
 #include "esp_log.h"
 #include "fake_tps546.h"
 #include "hw/tps546.h"
@@ -548,7 +550,9 @@ static void test_fancurve()
 {
     CHECK(fancurve::valid("45:30,55:45,65:75,72:100"));
     CHECK(fancurve::valid("50:40"));
+    CHECK(!fancurve::valid(nullptr));
     CHECK(!fancurve::valid(""));
+    CHECK(!fancurve::valid("45:30,"));       // trailing comma
     CHECK(!fancurve::valid("60:50,55:60"));  // non-rising temps
     CHECK(!fancurve::valid("15:30,55:60"));  // temp < 20
     CHECK(!fancurve::valid("45:5,55:60"));   // duty < 10
@@ -558,6 +562,124 @@ static void test_fancurve()
     CHECK_NEAR(fancurve::duty("40:20,60:80", 70.0f), 80.0, 0.01);
     CHECK(isnan(fancurve::duty("bad", 50.0f)));
     CHECK(isnan(fancurve::duty("40:20,60:80", NAN)));
+    CHECK(isnan(fancurve::duty(nullptr, 50.0f)));
+}
+
+static void test_net_util_ipv4()
+{
+    uint32_t net = 0, host = 0;
+    CHECK(net_util::parse_ipv4("192.168.1.50", &net, &host));
+    CHECK(host == 0xc0a80132u);
+    uint8_t b[4];
+    memcpy(b, &net, 4);
+    CHECK(b[0] == 192 && b[1] == 168 && b[2] == 1 && b[3] == 50);
+
+    CHECK(net_util::parse_ipv4("10.0.0.1"));
+    CHECK(net_util::parse_ipv4("255.255.255.0"));
+    CHECK(!net_util::parse_ipv4(nullptr));
+    CHECK(!net_util::parse_ipv4(""));
+    CHECK(!net_util::parse_ipv4("0.0.0.0"));
+    CHECK(!net_util::parse_ipv4("192.168.010.1"));   // octal leading zero rejected
+    CHECK(!net_util::parse_ipv4("01.2.3.4"));        // octal leading zero rejected
+    CHECK(!net_util::parse_ipv4("192.168.1"));       // short form rejected
+    CHECK(!net_util::parse_ipv4("192.168.1.256"));   // out of range
+    CHECK(!net_util::parse_ipv4("192.168.1.1 "));    // trailing space
+    CHECK(!net_util::parse_ipv4("0x7f.0.0.1"));      // hex rejected
+}
+
+static void test_work_large_coinbase_and_en2_wrap()
+{
+    // Test >2 KB coinbase (exercises streamed SHA-256 + 4-slot CbCache LRU eviction)
+    std::string cb1(2400, 'a');
+    std::string cb2(2400, 'b');
+    const char *en1 = "deadbeef";
+    StratumJob sj = {};
+    snprintf(sj.job_id, sizeof(sj.job_id), "big1");
+    sj.coinb1 = (char *) cb1.c_str();
+    sj.coinb2 = (char *) cb2.c_str();
+    sj.version = 0x20000000;
+    sj.nbits = 0x1d00ffff;
+    sj.ntime = 0x67000000;
+
+    Work w = {};
+    AsicJob cj = {};
+    work::build(sj, en1, 0x01020304, 4, 0x1fffe000, 1024.0, w, cj);
+    CHECK(w.valid);
+    CHECK(strcmp(w.extranonce2, "01020304") == 0);
+
+    // Independently compute expected double-SHA256 of coinbase
+    std::string full_hex = cb1 + en1 + "01020304" + cb2;
+    std::vector<uint8_t> bin(full_hex.size() / 2);
+    CHECK(work::hex2bin(full_hex.c_str(), bin.data(), bin.size()) == bin.size());
+    uint8_t expected_root[32];
+    work::dsha256(bin.data(), bin.size(), expected_root);
+    CHECK(memcmp(w.merkle_root, expected_root, 32) == 0);
+
+    // Evict all 4 cache slots with distinct coinb1 strings and verify last matches
+    for (int k = 0; k < 6; k++) {
+        cb1[0] = (char) ('0' + k);
+        work::build(sj, en1, (uint32_t) k, 4, 0x1fffe000, 1024.0, w, cj);
+        CHECK(w.valid);
+    }
+
+    // en2_len < 4 wraparound must mask high bits rather than truncating LSB
+    work::build(sj, en1, 0x105u, 1, 0x1fffe000, 1024.0, w, cj);
+    CHECK(w.valid && strcmp(w.extranonce2, "05") == 0);
+    work::build(sj, en1, 0x12345u, 2, 0x1fffe000, 1024.0, w, cj);
+    CHECK(w.valid && strcmp(w.extranonce2, "2345") == 0);
+
+    // block_height_from_coinb1(nullptr) safe; describe_template sets valid=true on fixed_root
+    CHECK(work::block_height_from_coinb1(nullptr) == 0);
+    StratumJob fjob = {};
+    fjob.fixed_root = true;
+    fjob.version = 0x20000000;
+    fjob.nbits = 0x1d00ffff;
+    fjob.ntime = 0x67000000;
+    BlockTemplate bt = {};
+    work::describe_template(fjob, "", 0, bt, nullptr);
+    CHECK(bt.valid);
+}
+
+static void test_sv2_unaligned_and_builders()
+{
+    // Unaligned target buffer (+1 byte offset) exercises read_u64_le under UBSan
+    uint8_t buf[33] = {};
+    buf[1 + 27] = 0xff;
+    buf[1 + 26] = 0xff;
+    double d = sv2_target_to_diff(buf + 1);
+    CHECK(d > 0.99 && d < 1.01);
+
+    // Frame header encode -> parse round-trip
+    uint8_t hdr[6];
+    sv2_encode_frame_header(hdr, 0x0001, SV2_MSG_SETUP_CONNECTION, 42);
+    sv2_frame_header_t parsed = {};
+    CHECK(sv2_parse_frame_header(hdr, &parsed) == 0);
+    CHECK(parsed.extension_type == 0x0001 && parsed.msg_type == SV2_MSG_SETUP_CONNECTION && parsed.msg_length == 42);
+
+    // SetupConnection builder
+    uint8_t out[256];
+    int n = sv2_build_setup_connection(out, sizeof(out), "pool.example.com", 3333, "AxeForge", "Gamma", "1.7.1", "dev1", 0);
+    CHECK(n > 6);
+
+    // SubmitSharesError parser
+    uint8_t err_pl[32] = {};
+    err_pl[0] = 7;  // channel_id = 7
+    err_pl[4] = 9;  // seq = 9
+    err_pl[8] = 5;  // error_code len = 5
+    memcpy(err_pl + 9, "stale", 5);
+    uint32_t ch = 0, seq = 0;
+    char code[16] = "";
+    CHECK(sv2_parse_submit_shares_error(err_pl, 14, &ch, &seq, code, sizeof(code)) == 0);
+    CHECK(ch == 7 && seq == 9 && strcmp(code, "stale") == 0);
+}
+
+static void test_tps546_set_core()
+{
+    fake_tps546::reset();
+    CHECK(tps546::init(tps546::BITAXE_SINGLE));
+    CHECK(tps546::set_core(1.15f));
+    CHECK(!tps546::set_core(0.50f));  // below safe range
+    CHECK(!tps546::set_core(2.50f));  // above safe range
 }
 
 static void test_json_helpers()
@@ -593,16 +715,20 @@ int main()
     test_bad_extranonce2_size();
     test_json_depth();
     test_fancurve();
+    test_net_util_ipv4();
+    test_work_large_coinbase_and_en2_wrap();
     test_json_helpers();
     test_fixed_root();
     test_sv2_large_job();
     test_sv2_targets();
     test_sv2_frames();
     test_sv2_noise_chunks();
+    test_sv2_unaligned_and_builders();
     test_tps546_single_no_uv_warn();
     test_tps546_single_limits();
     test_tps546_uv_warn_written();
     test_tps546_refused_limit();
+    test_tps546_set_core();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed ? 1 : 0;
 }

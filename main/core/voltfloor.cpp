@@ -17,18 +17,23 @@ struct Point {
     uint16_t freq, mv;
     uint32_t when;  // unix time, 0 if the clock wasn't set
 };
-static struct {
+static struct Store {
     uint32_t magic;
     Point p[MAX_POINTS];
 } s_f;
 #define MAGIC 0x56464c31
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static int s_evict_rr = 0;
 
 static void save()
 {
+    Store copy;
+    portENTER_CRITICAL(&s_mux);
+    copy = s_f;
+    portEXIT_CRITICAL(&s_mux);
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "pts", &s_f, sizeof(s_f));
+    nvs_set_blob(h, "pts", &copy, sizeof(copy));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -66,13 +71,25 @@ void note_failure(uint16_t freq, uint16_t mv)
     // drop what this one covers (higher clock, lower voltage), then keep it
     for (Point &p : s_f.p)
         if (p.freq >= freq && p.mv <= mv) p = Point{};
-    int slot = 0;
+    int slot = -1;
     for (int i = 0; i < MAX_POINTS; i++) {
         if (!s_f.p[i].freq) {
             slot = i;
             break;
         }
-        if (s_f.p[i].when < s_f.p[slot].when) slot = i;  // full: the oldest goes
+    }
+    if (slot < 0) {
+        slot = s_evict_rr;
+        bool any_ts = false;
+        for (int i = 0; i < MAX_POINTS; i++)
+            if (s_f.p[i].when) any_ts = true;
+        if (any_ts) {
+            slot = 0;
+            for (int i = 1; i < MAX_POINTS; i++)
+                if (s_f.p[i].when < s_f.p[slot].when) slot = i;
+        } else {
+            s_evict_rr = (s_evict_rr + 1) % MAX_POINTS;
+        }
     }
     time_t now = time(NULL);
     s_f.p[slot] = Point{freq, mv, now > 1700000000 ? (uint32_t) now : 0};
@@ -110,9 +127,13 @@ void clear()
 
 cJSON *json()
 {
+    Store copy;
+    portENTER_CRITICAL(&s_mux);
+    copy = s_f;
+    portEXIT_CRITICAL(&s_mux);
     cJSON *r = cJSON_CreateObject();
     cJSON *a = cJSON_AddArrayToObject(r, "points");
-    for (const Point &p : s_f.p) {
+    for (const Point &p : copy.p) {
         if (!p.freq) continue;
         cJSON *o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "freq", p.freq);

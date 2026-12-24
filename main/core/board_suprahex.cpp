@@ -194,6 +194,7 @@ void read_telemetry()
     // of the board (flagged as shared). A failed read clears temp_ok.
     float tmax = 0;
     int n = temp::count();
+    if (n > 2) n = 2;
     bool ok = n > 0;
     float area[2] = {0, 0};
     for (int s = 0; s < n && s < 2; s++) {

@@ -1,5 +1,6 @@
 #include "stats.h"
 
+#include <math.h>
 #include <string.h>
 #include <sys/time.h>
 #include "esp_attr.h"
@@ -54,7 +55,9 @@ void load()
 
 void offer(double diff, int pool, int chip)
 {
+    portENTER_CRITICAL(&s_mux);
     if (diff > s_day_best) s_day_best = (float) diff;
+    portEXIT_CRITICAL(&s_mux);
     if (diff <= s_top[AF_TOP_SHARES - 1].diff) return;  // the usual case, no lock needed
     time_t now = time(NULL);
     TopShare t;
@@ -115,13 +118,15 @@ void tick()
 {
     s_acc_hr += g_state.hashrate_ghs;
     s_acc_temp += g_state.chip_temp_max;
-    s_acc_power += g_state.pin;
+    if (!isnan(g_state.pin) && g_state.pin >= 0) s_acc_power += g_state.pin;
     if (++s_acc_n * 60 >= DAY_STEP_S) {
+        portENTER_CRITICAL(&s_mux);
         s_hr[s_head] = s_acc_hr / s_acc_n;
         s_temp[s_head] = s_acc_temp / s_acc_n;
         s_power[s_head] = s_acc_power / s_acc_n;
         s_head = (s_head + 1) % DAY_POINTS;
         if (s_count < DAY_POINTS) s_count++;
+        portEXIT_CRITICAL(&s_mux);
         s_acc_hr = s_acc_temp = s_acc_power = 0;
         s_acc_n = 0;
     }
@@ -129,25 +134,37 @@ void tick()
     // the best share of the day; flash at most once an hour, and at a new day
     struct tm tm;
     bool new_day = false;
+    float day_best = 0;
+    portENTER_CRITICAL(&s_mux);
     if (s_day_best > 0 && weather::local_time(&tm)) {
+        day_best = s_day_best;
+        s_day_best = 0;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (day_best > 0) {
         const uint16_t today = (uint16_t) ((time(NULL) + g_state.weather.utc_offset_s) / 86400);
+        portENTER_CRITICAL(&s_mux);
         DayBest &d = s_days[today % BEST_DAYS];
         new_day = d.day != today;
         if (new_day) d = {today, 0, 0};
-        if (s_day_best > d.diff) {
-            d.diff = s_day_best;
+        if (day_best > d.diff) {
+            d.diff = day_best;
             s_days_dirty = true;
         }
-        s_day_best = 0;
+        portEXIT_CRITICAL(&s_mux);
     }
     if (s_days_dirty && (++s_days_age >= 60 || new_day || s_dirty)) {
+        DayBest copy[BEST_DAYS];
+        portENTER_CRITICAL(&s_mux);
+        memcpy(copy, s_days, sizeof(copy));
+        s_days_dirty = false;
+        portEXIT_CRITICAL(&s_mux);
         nvs_handle_t h;
         if (nvs_open("axeforge", NVS_READWRITE, &h) == ESP_OK) {
-            nvs_set_blob(h, "daybest", s_days, sizeof(s_days));
+            nvs_set_blob(h, "daybest", copy, sizeof(copy));
             nvs_commit(h);
             nvs_close(h);
         }
-        s_days_dirty = false;
         s_days_age = 0;
     }
 
@@ -166,12 +183,16 @@ void tick()
 
 cJSON *days_json()
 {
+    DayBest copy[BEST_DAYS];
+    portENTER_CRITICAL(&s_mux);
+    memcpy(copy, s_days, sizeof(copy));
+    portEXIT_CRITICAL(&s_mux);
     cJSON *a = cJSON_CreateArray();
     uint16_t last = 0;
-    for (const DayBest &d : s_days)
+    for (const DayBest &d : copy)
         if (d.day > last) last = d.day;
     for (int k = BEST_DAYS - 1; last && k >= 0; k--) {
-        const DayBest &d = s_days[(last - k) % BEST_DAYS];
+        const DayBest &d = copy[(last - k) % BEST_DAYS];
         if (d.day != last - k) continue;
         const time_t t = (time_t) d.day * 86400;
         struct tm tm;
@@ -188,13 +209,16 @@ cJSON *days_json()
 
 cJSON *day_json()
 {
+    portENTER_CRITICAL(&s_mux);
+    int head = s_head, count = s_count;
+    portEXIT_CRITICAL(&s_mux);
     cJSON *r = cJSON_CreateObject();
     cJSON_AddNumberToObject(r, "step", DAY_STEP_S);
     cJSON *hr = cJSON_AddArrayToObject(r, "hashrate");
     cJSON *tp = cJSON_AddArrayToObject(r, "temp");
     cJSON *pw = cJSON_AddArrayToObject(r, "power");
-    int start = (s_head - s_count + DAY_POINTS) % DAY_POINTS;
-    for (int i = 0; i < s_count; i++) {
+    int start = (head - count + DAY_POINTS) % DAY_POINTS;
+    for (int i = 0; i < count; i++) {
         int k = (start + i) % DAY_POINTS;
         cJSON_AddItemToArray(hr, cJSON_CreateNumber((int) s_hr[k]));
         cJSON_AddItemToArray(tp, cJSON_CreateNumber((int) (s_temp[k] * 10) / 10.0));

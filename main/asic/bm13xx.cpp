@@ -625,6 +625,7 @@ void switch_to_fast_baud()
 #if AF_ASIC_BM1373 && !AF_BM1373_SHUFPS_INIT
     return;  // bitaxe's sequence: already at 3 Mbaud since init
 #endif
+    RxHold hold;
 #if AF_ASIC_BM1397
     write_all(0x18, 0x00, 0x00, 0x60, 0x31);  // misc control: UART divider 0, 3.125 Mbaud
     vTaskDelay(pdMS_TO_TICKS(500));

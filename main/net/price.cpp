@@ -241,17 +241,24 @@ cJSON *json()
     cJSON_AddNumberToObject(r, "age", have ? (double) (g_state.uptime_s - fetched_s) : -1.0);
     cJSON_AddStringToObject(r, "error", err);
     if (cfg.price_src == SRC_ENERGY_CHARTS && cfg.price_on) {
-        int i;
-        slot_now(&i);
         cJSON_AddNumberToObject(r, "step", step_s);
         cJSON *a = cJSON_AddArrayToObject(r, "slots");
+        float slots[96];
+        int m = 0, i = -1;
+        uint32_t first = 0, step = 0;
+        time_t now_t = time(NULL);
+        portENTER_CRITICAL(&s_mux);  // compute index and copy slots atomically
+        first = s_first;
+        step = s_step;
+        if (s_n && step && now_t >= (time_t) first) {
+            int idx = (int) ((now_t - (time_t) first) / step);
+            if (idx >= 0 && idx < s_n) {
+                i = idx;
+                for (int k = i; k < s_n && m < 96; k++) slots[m++] = s_slot[k];
+            }
+        }
+        portEXIT_CRITICAL(&s_mux);
         if (i >= 0) {
-            float slots[96];
-            int m = 0;
-            portENTER_CRITICAL(&s_mux);  // one consistent copy: the price task may be refreshing
-            uint32_t first = s_first, step = s_step;
-            for (int k = i; k < s_n && m < 96; k++) slots[m++] = s_slot[k];
-            portEXIT_CRITICAL(&s_mux);
             cJSON_AddNumberToObject(r, "start", (double) first + (double) i * step);
             for (int k = 0; k < m; k++) {
                 float p = slots[k];

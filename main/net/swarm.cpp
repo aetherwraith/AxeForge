@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cJSON.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -17,6 +18,7 @@
 
 #include "core/board_config.h"
 #include "core/incidents.h"
+#include "core/net_util.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
@@ -63,7 +65,7 @@ static SemaphoreHandle_t s_lock;
 static volatile bool s_scan = false, s_scanning = false;
 // swarm control: the action asked for, and what each miner answered
 static volatile int s_action = 0;  // index into ACTIONS + 1, 0 = none
-static bool s_acting = false;
+static volatile bool s_acting = false;
 static char s_action_result[512] = "";
 struct Action {
     const char *name, *path, *body, *done;
@@ -93,28 +95,9 @@ struct Lock {
 };
 }
 
-// Strict dotted quad. inet_aton also takes short and octal forms and ignores
-// anything after a space, which then breaks the URL built from it.
 static bool valid_ip(const char *ip)
 {
-    if (!ip || strlen(ip) > 15) return false;
-    int parts = 0, val = -1;
-    for (const char *p = ip;; p++) {
-        if (*p >= '0' && *p <= '9') {
-            if (val == 0) return false;  // leading zero: inet_aton would read it as octal
-            val = (val < 0 ? 0 : val * 10) + (*p - '0');
-            if (val > 255) return false;
-        } else if (*p == '.' || *p == 0) {
-            if (val < 0) return false;
-            parts++;
-            val = -1;
-            if (*p == 0) break;
-        } else {
-            return false;
-        }
-    }
-    in_addr a;
-    return parts == 4 && inet_aton(ip, &a) && a.s_addr != 0;
+    return net_util::parse_ipv4(ip);
 }
 
 // ------------------------------------------------------------------ storage
@@ -185,28 +168,12 @@ static void str(cJSON *o, const char *k, char *dst, size_t len)
     if (cJSON_IsString(v) && v->valuestring && v->valuestring[0]) snprintf(dst, len, "%s", v->valuestring);
 }
 
-static http::Session &peer_sess(const char *ip)
-{
-    static struct {
-        char ip[16];
-        http::Session hs;
-    } s_cache[6];
-    static int s_rr = 0;
-    for (auto &c : s_cache)
-        if (strcmp(c.ip, ip) == 0) return c.hs;
-    int idx = s_rr++ % 6;
-    s_cache[idx].hs.reset();
-    snprintf(s_cache[idx].ip, sizeof(s_cache[idx].ip), "%s", ip);
-    return s_cache[idx].hs;
-}
-
 // AxeOS (Bitaxe, NerdQAxe stock) API. False if the device doesn't speak it.
-static bool fetch_axeos(const char *ip, Peer &p, bool use_sess = true)
+static bool fetch_axeos(const char *ip, Peer &p)
 {
     char url[48];
     snprintf(url, sizeof(url), "http://%s/api/system/info", ip);
-    char *body = use_sess ? peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true)
-                          : http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    char *body = http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (j && cJSON_GetObjectItem(j, "hashRate")) {
@@ -240,12 +207,11 @@ static bool fetch_axeos(const char *ip, Peer &p, bool use_sess = true)
 }
 
 // AxeForge API. False if the device doesn't speak it.
-static bool fetch_axeforge(const char *ip, Peer &p, bool use_sess = true)
+static bool fetch_axeforge(const char *ip, Peer &p)
 {
     char url[48];
     snprintf(url, sizeof(url), "http://%s/api/status", ip);
-    char *body = use_sess ? peer_sess(ip).get(url, MAX_BODY, HTTP_TIMEOUT_MS, true)
-                          : http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    char *body = http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (j && cJSON_GetObjectItem(j, "hashrate") && cJSON_GetObjectItem(j, "board")) {
@@ -275,10 +241,10 @@ static bool fetch_axeforge(const char *ip, Peer &p, bool use_sess = true)
 // Fills `p` from whichever API the device speaks. False if it isn't a miner.
 // A peer already known as AxeForge is asked on its own API first: probing it with
 // /api/system/info every poll left a 404 and two warnings in its log every 15 s.
-static bool fetch(const char *ip, Peer &p, const char *known_kind = "", bool use_sess = true)
+static bool fetch(const char *ip, Peer &p, const char *known_kind = "")
 {
-    if (!strcmp(known_kind, "AxeForge")) return fetch_axeforge(ip, p, use_sess) || fetch_axeos(ip, p, use_sess);
-    return fetch_axeos(ip, p, use_sess) || fetch_axeforge(ip, p, use_sess);
+    if (!strcmp(known_kind, "AxeForge")) return fetch_axeforge(ip, p) || fetch_axeos(ip, p);
+    return fetch_axeos(ip, p) || fetch_axeforge(ip, p);
 }
 
 static void poll_all()
@@ -339,7 +305,7 @@ static void scan()
                 snprintf(ip, sizeof(ip), "%s", inet_ntoa(ia));
                 Peer p = {};
                 strcpy(p.ip, ip);
-                if (fetch(ip, p, "", false) && swarm::add(ip)) {
+                if (fetch(ip, p, "") && swarm::add(ip)) {
                     found++;
                     ESP_LOGI(TAG, "mDNS found %s %s at %s", p.kind, p.model, ip);
                 }
@@ -401,7 +367,7 @@ static void scan()
             snprintf(ip, sizeof(ip), "%s", inet_ntoa(ia));
             Peer p = {};
             strcpy(p.ip, ip);
-            if (fetch(ip, p, "", false) && swarm::add(ip)) {
+            if (fetch(ip, p, "") && swarm::add(ip)) {
                 found++;
                 ESP_LOGI(TAG, "found %s %s at %s", p.kind, p.model, ip);
             }
@@ -601,10 +567,11 @@ static const char *update_one(const char *ip, const char **done)
     if (st != 200) return "refused the update check";
     const uint32_t asked = g_state.uptime_s;
     bool known = false;
-    while (!known && g_state.uptime_s - asked < ROLL_CHECK_S) {
+    while (!known && !s_stop && g_state.uptime_s - asked < ROLL_CHECK_S) {
         vTaskDelay(pdMS_TO_TICKS(3000));
         known = fetch_update(ip, u) && u.latest[0] && !strcmp(u.state, "idle") && g_state.uptime_s - asked >= 12;
     }
+    if (s_stop) return "stopped";
     if (!known) return "couldn't look for a release";
     if (!u.newer) {
         *done = "already up to date";
@@ -612,7 +579,7 @@ static const char *update_one(const char *ip, const char **done)
     }
     if (http::post_axeforge(url, "") != 200) return "refused the update";
     const uint32_t started = g_state.uptime_s;
-    while (g_state.uptime_s - started < ROLL_BACK_S) {
+    while (!s_stop && g_state.uptime_s - started < ROLL_BACK_S) {
         vTaskDelay(pdMS_TO_TICKS(ROLL_POLL_MS));
         poll_all();  // the page keeps showing live figures meanwhile
         if (!fetch_update(ip, u)) continue;  // restarting
@@ -627,7 +594,7 @@ static const char *update_one(const char *ip, const char **done)
             return nullptr;
         }
     }
-    return "didn't come back mining on the new version";
+    return s_stop ? "stopped" : "didn't come back mining on the new version";
 }
 
 static void run_rollout()
@@ -643,7 +610,10 @@ static void run_rollout()
             snprintf(out + used, sizeof(out) - used, "%sstopped, %d left as they were", used ? ", " : "", n - i);
             break;
         }
-        snprintf(s_action_result, sizeof(s_action_result), "%.400s%sNow %d of %d: %s", out, used ? ". " : "", i + 1, n, who);
+        {
+            Lock l;
+            snprintf(s_action_result, sizeof(s_action_result), "%.400s%sNow %d of %d: %s", out, used ? ". " : "", i + 1, n, who);
+        }
         const char *done = "";
         const char *bad = update_one(s_targets[i].ip, &done);
         snprintf(out + used, sizeof(out) - used, "%s%s: %s", used ? ", " : "", who, bad ? bad : done);
@@ -655,7 +625,10 @@ static void run_rollout()
             break;
         }
     }
-    snprintf(s_action_result, sizeof(s_action_result), "%s", out);
+    {
+        Lock l;
+        snprintf(s_action_result, sizeof(s_action_result), "%s", out);
+    }
 }
 
 // One action to every online AxeForge miner in the list; the answers go to
@@ -679,7 +652,10 @@ static void run_action(const Action &a)
         ESP_LOGI(TAG, "%s -> %s: HTTP %d", a.name, t[i].ip, st);
     }
     if (!n) snprintf(out, sizeof(out), "No other AxeForge miner online in the Swarm.");
-    snprintf(s_action_result, sizeof(s_action_result), "%s", out);
+    {
+        Lock l;
+        snprintf(s_action_result, sizeof(s_action_result), "%s", out);
+    }
     ESP_LOGI(TAG, "%s sent to %d miner(s), %d took it", a.name, n, ok);
 }
 
@@ -753,11 +729,18 @@ void start()
 
 char *to_json()
 {
+    char bulk_copy[sizeof(s_bulk_msg)];
+    char res_copy[sizeof(s_action_result)];
+    {
+        Lock l;
+        snprintf(bulk_copy, sizeof(bulk_copy), "%s", s_bulk_msg);
+        snprintf(res_copy, sizeof(res_copy), "%s", s_action_result);
+    }
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "scanning", s_scanning || s_scan);
-    cJSON_AddStringToObject(r, "bulk", s_bulk_msg);
+    cJSON_AddStringToObject(r, "bulk", bulk_copy);
     cJSON_AddBoolToObject(r, "acting", s_acting || s_action);
-    cJSON_AddStringToObject(r, "actionResult", s_action_result);
+    cJSON_AddStringToObject(r, "actionResult", res_copy);
     cJSON *arr = cJSON_AddArrayToObject(r, "miners");
 
     const MinerState &s = g_state;
@@ -767,6 +750,7 @@ char *to_json()
     settings::own_worker(me.worker, sizeof(me.worker));
     strcpy(me.kind, "AxeForge");
     snprintf(me.model, sizeof(me.model), "%s", AF_BOARD_NAME);
+    snprintf(me.version, sizeof(me.version), "%s", esp_app_get_description()->version);
     me.online = true;
     me.ghs = s.hashrate_ghs;
     me.temp = s.chip_temp_max;
@@ -946,9 +930,21 @@ size_t metrics_prom(char *out, size_t cap)
 {
     size_t n = 0;
 #define MADD(...) buf_printf(out, cap, n, __VA_ARGS__)
+    auto esc_label = [](const char *in, char *dst, size_t dlen) {
+        size_t o = 0;
+        for (const char *p = in ? in : ""; *p && o + 2 < dlen; p++) {
+            if (*p == '\\' || *p == '"') { dst[o++] = '\\'; dst[o++] = *p; }
+            else if (*p == '\n') { dst[o++] = '\\'; dst[o++] = 'n'; }
+            else if ((uint8_t) *p >= 0x20) dst[o++] = *p;
+        }
+        dst[o] = 0;
+    };
     const MinerState &s = g_state;
-    auto emit = [&](const char *ip, const char *name, const char *kind, bool online,
+    auto emit = [&](const char *ip, const char *name_raw, const char *kind_raw, bool online,
                     float ghs, float temp, float power, uint32_t acc, uint32_t rej, double best, uint32_t up) {
+        char name[64], kind[24];
+        esc_label(name_raw, name, sizeof(name));
+        esc_label(kind_raw, kind, sizeof(kind));
         MADD("axeforge_swarm_online{ip=\"%s\",name=\"%s\",kind=\"%s\"} %d\n", ip, name, kind, online ? 1 : 0);
         if (!online) return;
         MADD("axeforge_swarm_hashrate_ghs{ip=\"%s\",name=\"%s\"} %.1f\n", ip, name, ghs);

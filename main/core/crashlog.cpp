@@ -48,6 +48,7 @@ static RTC_NOINIT_ATTR struct {
 static Note s_last;                  // the last crash on record
 static char s_summary[56] = "";
 static bool s_safe = false;
+static volatile uint32_t s_free_internal = 0;  // cached outside the panic handler (no heap locks in panic)
 
 extern "C" void __real_esp_panic_handler(panic_info_t *info);
 extern "C" void __wrap_esp_panic_handler(panic_info_t *info);
@@ -65,7 +66,7 @@ extern "C" void __wrap_esp_panic_handler(panic_info_t *info)
         n.up_s = (uint32_t) (esp_timer_get_time() / 1000000);
         n.pc = (uint32_t) f->pc;
         n.addr = (uint32_t) f->excvaddr;
-        n.internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        n.internal = s_free_internal;
         const char *why = g_panic_abort && g_panic_abort_details ? g_panic_abort_details : info->reason;
         if (why) strncpy(n.reason, why, sizeof(n.reason) - 1);
         TaskHandle_t t = xTaskGetCurrentTaskHandleForCore(info->core);
@@ -131,6 +132,7 @@ void boot(esp_reset_reason_t rr)
 
 void tick()
 {
+    s_free_internal = (uint32_t) heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     if (s_loop.count && g_state.uptime_s >= START_S) s_loop.count = 0;  // this start went well
 }
 
@@ -151,8 +153,10 @@ cJSON *json()
     snprintf(hex, sizeof(hex), "0x%08lx", (unsigned long) s_last.addr);
     cJSON_AddStringToObject(r, "addr", hex);
     size_t n = 0;
-    for (int i = 0; i < BT_DEPTH && s_last.bt[i]; i++)
-        n += snprintf(bt + n, sizeof(bt) - n, "%s0x%08lx", i ? " " : "", (unsigned long) s_last.bt[i]);
+    for (int i = 0; i < BT_DEPTH && s_last.bt[i] && n < sizeof(bt) - 1; i++) {
+        int w = snprintf(bt + n, sizeof(bt) - n, "%s0x%08lx", i ? " " : "", (unsigned long) s_last.bt[i]);
+        if (w > 0) n += (size_t) w < sizeof(bt) - n ? (size_t) w : sizeof(bt) - 1 - n;
+    }
     cJSON_AddStringToObject(r, "backtrace", bt);
     cJSON_AddNumberToObject(r, "freeInternal", s_last.internal);
     cJSON_AddStringToObject(r, "version", s_last.version);

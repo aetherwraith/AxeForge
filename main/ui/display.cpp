@@ -96,7 +96,7 @@ static void screen_idle_check()
     int64_t now = esp_timer_get_time() / 1000;
     if (g_state.quiet != s_quiet_dim) {  // quiet hours began or ended
         s_quiet_dim = g_state.quiet;
-        if (!s_asleep) backlight(level());
+        backlight(s_asleep ? dim_level() : level());
     }
     bool alarm = g_state.status == SysStatus::Fault || g_state.status == SysStatus::Overheat ||
                  g_state.blocks_found != s_blocks_seen;
@@ -484,6 +484,7 @@ static void display_task(void *)
             // theme change: every colour was mapped when the widgets were built,
             // so drop them all and build again under the new palette
             s_rebuild_req = false;
+            s_last_theme = theme::current();  // avoid a second rebuild on the next 1 s auto-theme check
             lv_obj_clean(lv_scr_act());
             theme::apply_lvgl_theme(lv_disp_get_default());
             if (s_type == DisplayType::TDisplay) ui_small::build();
@@ -491,6 +492,7 @@ static void display_task(void *)
             theme::decorate(lv_scr_act());
         }
         if (s_snap_req) {
+            if (s_snap) lv_snapshot_free(s_snap);  // free any previous uncollected snapshot after timeout
             s_snap = lv_snapshot_take(lv_scr_act(), LV_IMG_CF_TRUE_COLOR);
             s_snap_req = false;
             xSemaphoreGive(s_snap_done);
@@ -500,7 +502,9 @@ static void display_task(void *)
         identify_tick();
         uint32_t wait;
         if (s_asleep && settings::get().screen_dim_pct == 0) {
-            wait = 50;
+            // Tick LVGL lightly (~100 ms) so /api/page and /api/screen.bmp stay responsive while backlight is off
+            lv_timer_handler();
+            wait = 100;
         } else {
             wait = lv_timer_handler();
             if (wait > 20) wait = 20;
@@ -527,13 +531,14 @@ int height() { return s_h; }
 lv_img_dsc_t *snapshot(int timeout_ms)
 {
     xSemaphoreTake(s_snap_done, 0);
-    s_snap = nullptr;
     s_snap_req = true;
     if (xSemaphoreTake(s_snap_done, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
         s_snap_req = false;
         return nullptr;
     }
-    return s_snap;
+    lv_img_dsc_t *out = s_snap;
+    s_snap = nullptr;
+    return out;
 }
 
 void free_snapshot(lv_img_dsc_t *img)
@@ -543,6 +548,7 @@ void free_snapshot(lv_img_dsc_t *img)
 
 void set_rotation(bool rotate_180) { s_pending_rot = rotate_180 ? 1 : 0; }
 void rebuild_ui() { s_rebuild_req = true; }
+bool is_asleep() { return s_asleep; }
 
 // From outside (boot, a settings save, the long-press toggle): counts as activity,
 // and 0 means asleep so the next press wakes the screen.

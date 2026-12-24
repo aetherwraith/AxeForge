@@ -36,6 +36,7 @@ extern "C" {
 #include "core/incidents.h"
 #include "core/state.h"
 #include "mining/miner.h"
+#include "mining/work.h"
 #include "net/wifi.h"
 #include "core/json_util.h"  // depth-limited parse for untrusted JSON
 
@@ -101,6 +102,7 @@ struct Pool {
     bool clean = false;
     char en1[67] = "";
     int en2_len = 4;
+    bool subscribed = false;
     uint32_t version_mask = DEFAULT_VERSION_MASK;
     double diff = SUGGEST_DIFF;  // pools may send fractional difficulties
     uint32_t submit_id = ID_SUBMIT_BASE;
@@ -139,7 +141,8 @@ static EXT_RAM_BSS_ATTR Pool s_pools[AF_MAX_POOLS];
 static char *dup_str(const char *s)
 {
     size_t n = strlen(s) + 1;
-    char *d = (char *) malloc(n);
+    char *d = (char *) heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!d) d = (char *) malloc(n);
     if (!d) return nullptr;
     memcpy(d, s, n);
     return d;
@@ -449,7 +452,7 @@ static void v1_message(Pool &p, const char *line)
         if (rid == ID_CONFIGURE && cJSON_IsObject(result)) {
             cJSON *mask = cJSON_GetObjectItem(result, "version-rolling.mask");
             if (cJSON_IsString(mask)) p.version_mask = strtoul(mask->valuestring, NULL, 16);
-        } else if (rid == ID_SUBSCRIBE && cJSON_IsArray(result) && !p.en1[0]) {
+        } else if (rid == ID_SUBSCRIBE && cJSON_IsArray(result) && !p.subscribed) {
             // once per connection: a later "reply" would swap extranonce1 under work in flight
             cJSON *en1 = cJSON_GetArrayItem(result, 1);
             cJSON *en2 = cJSON_GetArrayItem(result, 2);
@@ -460,6 +463,7 @@ static void v1_message(Pool &p, const char *line)
                 xSemaphoreTake(p.lock, portMAX_DELAY);
                 snprintf(p.en1, sizeof(p.en1), "%s", en1->valuestring);
                 p.en2_len = en2->valueint;
+                p.subscribed = true;
                 xSemaphoreGive(p.lock);
             } else {
                 ESP_LOGE(TAG, "pool %d: pool sent an invalid extranonce (extranonce2 size must be %d-%d bytes)", p.idx + 1,
@@ -494,6 +498,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
     xSemaphoreTake(p.lock, portMAX_DELAY);
     p.en1[0] = 0;
     p.en2_len = 4;
+    p.subscribed = false;
     xSemaphoreGive(p.lock);
     snprintf(line, sizeof(line),
              "{\"id\":%d,\"method\":\"mining.configure\",\"params\":[[\"version-rolling\"],"
@@ -592,6 +597,9 @@ static bool decode_authority_key(const char *b58, uint8_t out[32])
     if (!b58tobin(decoded, &len, b58, 0) || len != 38) return false;
     uint8_t *d = decoded + (sizeof(decoded) - len);  // b58tobin right-aligns
     if (d[0] != 0x01 || d[1] != 0x00) return false;
+    uint8_t chk[32];
+    work::dsha256(d, 34, chk);
+    if (memcmp(chk, d + 34, 4) != 0) return false;
     memcpy(out, d + 2, 32);
     return true;
 }
@@ -610,8 +618,10 @@ static void v2_publish_ext(Pool &p, sv2_ext_job_t *ej)
 
     // coinb1 = prefix + extranonce prefix; the miner rolls ext_size bytes after it
     size_t l1 = ej->coinbase_prefix_len + ej->extranonce_prefix_len;
-    char *h1 = (char *) malloc(l1 * 2 + 1);
-    char *h2 = (char *) malloc(ej->coinbase_suffix_len * 2 + 1);
+    char *h1 = (char *) heap_caps_malloc(l1 * 2 + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!h1) h1 = (char *) malloc(l1 * 2 + 1);
+    char *h2 = (char *) heap_caps_malloc(ej->coinbase_suffix_len * 2 + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!h2) h2 = (char *) malloc(ej->coinbase_suffix_len * 2 + 1);
     if (!h1 || !h2) {
         free(h1);
         free(h2);
@@ -703,7 +713,7 @@ static void v2_message(Pool &p, uint8_t type, const uint8_t *pl, int len)
         if (!ej->version_rolling_allowed) {
             set_status(p, "Pool forbids version rolling");
             sv2_ext_job_free(ej);
-            p.restart = true;
+            p.channel_closed = true;  // reconnect with exponential backoff
             return;
         }
         ej->extranonce_prefix_len = p.ext_prefix_len;
@@ -1063,7 +1073,7 @@ void reconfigure()
 bool ready(int i)
 {
     Pool &p = s_pools[i];
-    return g_state.pools[i].connected && p.have_job && (p.proto == PoolProto::V2 || p.en1[0]);
+    return g_state.pools[i].connected && p.have_job && (p.proto == PoolProto::V2 || p.subscribed);
 }
 
 bool fetch_job(int i, StratumJob &out, JobInfo &info, uint32_t *gen)

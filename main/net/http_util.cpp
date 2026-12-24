@@ -7,9 +7,11 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 #include "mdns.h"
 
 static const char *TAG = "http";
+static portMUX_TYPE s_mdns_mux = portMUX_INITIALIZER_UNLOCKED;
 
 namespace http {
 
@@ -26,7 +28,10 @@ static esp_http_client_handle_t init_client(const char *url, int timeout_ms, boo
 
 static char *read_resp(esp_http_client_handle_t c, const char *url, size_t max_len, bool quiet)
 {
-    esp_http_client_fetch_headers(c);
+    if (esp_http_client_fetch_headers(c) < 0) {
+        if (!quiet) ESP_LOGW(TAG, "header read failed for %.*s", (int) strcspn(url, "?"), url);
+        return NULL;
+    }
     int status = esp_http_client_get_status_code(c);
     char *buf = NULL;
     if (status == 200) {
@@ -104,8 +109,8 @@ int post(const char *url, const char *body, size_t len, const char *ctype, int t
             off += (size_t) w;
         }
         if (ok) {
-            esp_http_client_fetch_headers(c);
-            status = esp_http_client_get_status_code(c);
+            if (esp_http_client_fetch_headers(c) >= 0)
+                status = esp_http_client_get_status_code(c);
         }
     } else if (!quiet) {
         ESP_LOGW(TAG, "POST failed: %.*s", (int) strcspn(url, "?"), url);
@@ -143,7 +148,11 @@ char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet, 
             }
             m_h = c;
         } else {
-            esp_http_client_set_url(c, url);
+            if (esp_http_client_set_url(c, url) != ESP_OK) {
+                reset();
+                if (!quiet) ESP_LOGW(TAG, "invalid URL: %s", url);
+                return NULL;
+            }
             esp_http_client_set_timeout_ms(c, timeout_ms);
             if (bearer && bearer[0]) {
                 char auth[240];
@@ -170,12 +179,20 @@ char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet, 
 void ensure_mdns(const char *hostname)
 {
     static bool s_started = false;
-    if (s_started || !hostname || !hostname[0]) return;
+    if (!hostname || !hostname[0]) return;
+    portENTER_CRITICAL(&s_mdns_mux);
+    bool already = s_started;
+    if (!already) s_started = true;
+    portEXIT_CRITICAL(&s_mdns_mux);
+    if (already) return;
     if (mdns_init() == ESP_OK) {
         mdns_hostname_set(hostname);
         mdns_instance_name_set(hostname);
         mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
-        s_started = true;
+    } else {
+        portENTER_CRITICAL(&s_mdns_mux);
+        s_started = false;
+        portEXIT_CRITICAL(&s_mdns_mux);
     }
 }
 } // namespace http

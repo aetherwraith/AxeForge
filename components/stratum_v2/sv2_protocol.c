@@ -10,26 +10,6 @@ static const double s_bits192 = 627710173538668076383578942320766641610235544446
 static const double s_bits128 = 340282366920938463463374607431768211456.0;
 static const double s_bits64 = 18446744073709551616.0;
 
-static double s_le256todouble(const void *target)
-{
-    const uint64_t *data64;
-    double dcut64;
-
-    data64 = (const uint64_t *)((const uint8_t *)target + 24);
-    dcut64 = *data64 * s_bits192;
-
-    data64 = (const uint64_t *)((const uint8_t *)target + 16);
-    dcut64 += *data64 * s_bits128;
-
-    data64 = (const uint64_t *)((const uint8_t *)target + 8);
-    dcut64 += *data64 * s_bits64;
-
-    data64 = (const uint64_t *)((const uint8_t *)target);
-    dcut64 += *data64;
-
-    return dcut64;
-}
-
 // --- Little-endian helpers ---
 
 static inline uint16_t read_u16_le(const uint8_t *p)
@@ -46,6 +26,16 @@ static inline uint32_t read_u32_le(const uint8_t *p)
 static inline uint64_t read_u64_le(const uint8_t *p)
 {
     return (uint64_t)read_u32_le(p) | ((uint64_t)read_u32_le(p + 4) << 32);
+}
+
+static double s_le256todouble(const void *target)
+{
+    const uint8_t *p = (const uint8_t *)target;
+    double dcut64 = (double)read_u64_le(p + 24) * s_bits192;
+    dcut64 += (double)read_u64_le(p + 16) * s_bits128;
+    dcut64 += (double)read_u64_le(p + 8) * s_bits64;
+    dcut64 += (double)read_u64_le(p);
+    return dcut64;
 }
 
 static inline void write_u16_le(uint8_t *p, uint16_t v)

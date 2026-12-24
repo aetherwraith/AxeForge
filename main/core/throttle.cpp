@@ -31,7 +31,9 @@ static const char *s_why = "";
 uint8_t pct()
 {
     if (boost::active()) {
+        portENTER_CRITICAL(&s_mux);
         s_why = "";
+        portEXIT_CRITICAL(&s_mux);
         return 100;
     }
     uint8_t best = 100;

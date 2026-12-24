@@ -295,11 +295,13 @@ static void job_task(void *)
             continue;
         }
         PoolSlot &s = slots[p];
-        if (p != last_pool || g_state.tmpl.height != s.decoded.height) {
+        static uint32_t last_tmpl_gen = 0;
+        if (p != last_pool || last_tmpl_gen != s.gen) {
             g_state.tmpl = s.decoded;
             g_state.block_height = s.decoded.height;
             g_state.network_nbits = s.decoded.nbits;
             last_pool = p;
+            last_tmpl_gen = s.gen;
         }
 
         Work w;
@@ -360,7 +362,7 @@ static void job_task(void *)
             float per_chip = chips > 0 ? ghs / chips : 0.0f;
             if (per_chip > 1.0f) {
                 uint32_t ms = w.version_mask ? (uint32_t) (JOB_INTERVAL_MS * 1000.0f / per_chip)
-                                             : (uint32_t) (3221.0f * 1000.0f / per_chip);
+                                             : (uint32_t) (3221.0f / per_chip);
                 wait_ms = (uint16_t) (ms < 250 ? 250 : ms > JOB_INTERVAL_MS ? JOB_INTERVAL_MS : ms);
             } else {
                 wait_ms = JOB_INTERVAL_MS;
@@ -392,26 +394,34 @@ static void on_counter(int chip, uint32_t cnt, bool is_error)
 {
     if (chip < 0 || chip >= AF_NUM_ASICS) return;
     int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_win_mux);
     int64_t *pt = is_error ? s_prev_err_t : s_prev_t;
     uint32_t *pc = is_error ? s_prev_err : s_prev_cnt;
     if (!pt[chip]) {
         pt[chip] = now;
         pc[chip] = cnt;
+        portEXIT_CRITICAL(&s_win_mux);
         return;
     }
     int64_t dt = now - pt[chip];
     uint32_t dc = cnt - pc[chip];  // wraps correctly
-    pt[chip] = now;
-    pc[chip] = cnt;
-    if (dt <= 0) return;
+    if (dt <= 0) {
+        portEXIT_CRITICAL(&s_win_mux);
+        return;
+    }
     // each count is 2^32 hashes
     float ghs = (float) ((double) dc * 4294967296.0 / (double) dt / 1000.0);
     // Chips that missed the count share chip 1's address, and their counters take
     // turns answering: a jump between them read as 335 million TH/s for one chip.
     // Nothing above four times what a chip can do at this clock is a real reading.
+    // Reject BEFORE advancing the baseline so one corrupted frame doesn't poison the next period.
     const float top = 4.0f * (float) (g_state.freq_mhz > 100 ? g_state.freq_mhz : 100) * asic::SMALL_CORES / 1000.0f;
-    if (ghs > top) return;
-    portENTER_CRITICAL(&s_win_mux);
+    if (ghs > top) {
+        portEXIT_CRITICAL(&s_win_mux);
+        return;
+    }
+    pt[chip] = now;
+    pc[chip] = cnt;
     if (is_error) {
         g_state.chip_err_ghs[chip] = ghs;
         g_state.hw_errors += dc;
@@ -539,8 +549,10 @@ static void counter_task(void *)
     float last_total = -1;
     while (true) {
         if (!board::is_powered()) {
+            portENTER_CRITICAL(&s_win_mux);
             memset(s_prev_t, 0, sizeof(s_prev_t));
             memset(s_prev_err_t, 0, sizeof(s_prev_err_t));
+            portEXIT_CRITICAL(&s_win_mux);
             g_state.hashrate_ghs = 0;
             memset(g_state.chip_ghs, 0, sizeof(g_state.chip_ghs));
             memset(g_state.chip_err_ghs, 0, sizeof(g_state.chip_err_ghs));
@@ -552,8 +564,10 @@ static void counter_task(void *)
             // power-up or a clock change in progress: keep off the UART, and take a
             // fresh baseline afterwards (the counters restart with the chips)
             s_need_baseline_reset = false;
+            portENTER_CRITICAL(&s_win_mux);
             memset(s_prev_t, 0, sizeof(s_prev_t));
             memset(s_prev_err_t, 0, sizeof(s_prev_err_t));
+            portEXIT_CRITICAL(&s_win_mux);
             dead = 0;
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
@@ -594,13 +608,15 @@ static void counter_task(void *)
             uint32_t window = per_s > 0 ? (uint32_t) (40.0 / per_s) : SILENT_MAX_S;
             window = window < SILENT_MIN_S ? SILENT_MIN_S : window > SILENT_MAX_S ? SILENT_MAX_S : window;
             frozen_s = total > 0 && total == last_total ? frozen_s + COUNTER_PERIOD_MS / 1000 : 0;
-            if (now_s - s_last_result_s > window || frozen_s >= FROZEN_S) {
+            uint32_t last_res = s_last_result_s;
+            uint32_t silent_s = now_s > last_res ? now_s - last_res : 0;
+            if (silent_s > window || frozen_s >= FROZEN_S) {
                 if (frozen_s >= FROZEN_S)
                     snprintf(g_state.wd_last, sizeof(g_state.wd_last), "hashrate frozen at %.0f GH/s for %lu s", total,
                              (unsigned long) frozen_s);
                 else
                     snprintf(g_state.wd_last, sizeof(g_state.wd_last), "no results from the chips for %lu s",
-                             (unsigned long) (now_s - s_last_result_s));
+                             (unsigned long) silent_s);
                 ESP_LOGE(TAG, "watchdog: %s", g_state.wd_last);
                 g_state.no_results = true;
                 s_last_result_s = now_s;
@@ -635,7 +651,7 @@ static void counter_task(void *)
             }
         }
         if (periods % 2 == 0) {
-            char line[128];
+            char line[128] = "";
             int o = 0;
             for (int i = 0; i < chips && i < AF_NUM_ASICS && o < (int) sizeof(line) - 8; i++)
                 o += snprintf(line + o, sizeof(line) - o, " %.0f", g_state.chip_ghs[i]);

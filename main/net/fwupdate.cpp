@@ -86,7 +86,8 @@ bool Writer::begin()
         m_err = "no OTA partition";
         return false;
     }
-    m_scan = (char *) malloc(CHUNK + KEEP);
+    m_scan = (char *) heap_caps_malloc(CHUNK + KEEP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!m_scan) m_scan = (char *) malloc(CHUNK + KEEP);
     // erase sector by sector as data arrives: a one-shot 4 MB erase stalls the CPU
     // for seconds, long enough for the sensor reads to fail and trip the cut-off
     if (!m_scan || esp_ota_begin(m_part, OTA_WITH_SEQUENTIAL_WRITES, &m_h) != ESP_OK) {
@@ -572,7 +573,7 @@ static void task(void *)
 void start()
 {
     // the check only talks HTTPS: its stack can be in PSRAM, as the other web clients'
-    xTaskCreateWithCaps(task, "fwupdate", 6144, NULL, 2, &s_task, MALLOC_CAP_SPIRAM);
+    xTaskCreateWithCaps(task, "fwupdate", 8192, NULL, 2, &s_task, MALLOC_CAP_SPIRAM);
 }
 
 void check_now()
@@ -585,6 +586,7 @@ void source_changed()
 {
     s_forget = true;
     s_check_req = true;
+    if (s_task) xTaskNotifyGive(s_task);
 }
 
 const char *source() { return s_repo; }

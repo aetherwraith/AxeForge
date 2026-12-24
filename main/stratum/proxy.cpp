@@ -70,15 +70,18 @@ static bool send_str(int fd, const char *s)
 
 static char *build_notify(const StratumJob &j, bool clean)
 {
+    if (j.fixed_root) return nullptr;  // SV2 standard channels have no coinbase to forward over SV1
     char prev_hex[65];
     work::bin2hex(j.prev_hash_raw, 32, prev_hex);
-    const size_t cap = 3072;
+    const char *cb1 = j.coinb1 ? j.coinb1 : "";
+    const char *cb2 = j.coinb2 ? j.coinb2 : "";
+    const size_t cap = strlen(j.job_id) + strlen(cb1) + strlen(cb2) + (size_t) j.n_merkle * 68 + 256;
     char *msg = (char *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!msg) msg = (char *) malloc(cap);
     if (!msg) return nullptr;
     size_t n = 0;
     buf_printf(msg, cap, n, "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",[",
-               j.job_id, prev_hex, j.coinb1 ? j.coinb1 : "", j.coinb2 ? j.coinb2 : "");
+               j.job_id, prev_hex, cb1, cb2);
     for (int i = 0; i < j.n_merkle && n + 72 < cap - 64; i++) {
         char hx[65];
         work::bin2hex(j.merkle[i], 32, hx);
@@ -115,7 +118,7 @@ static void handle_line(ProxyClient &c, const char *line, int up_pool, const Str
     cJSON *params = cJSON_GetObjectItem(j, "params");
     char resp[256];
     if (method && !strcmp(method, "mining.subscribe")) {
-        if (!have_job || info.en2_len < 2) {
+        if (!have_job || job.fixed_root || info.en2_len < 2) {
             snprintf(resp, sizeof(resp), "{\"id\":%ld,\"result\":null,\"error\":[20,\"upstream not ready\",null]}\n", id_val);
             send_str(c.fd, resp);
             cJSON_Delete(j);
@@ -150,7 +153,8 @@ static void handle_line(ProxyClient &c, const char *line, int up_pool, const Str
         const char *nonce = cJSON_GetStringValue(cJSON_GetArrayItem(params, 4));
         const char *ver = cJSON_GetArraySize(params) >= 6 ? cJSON_GetStringValue(cJSON_GetArrayItem(params, 5)) : nullptr;
         bool ok = false;
-        if (job_id && en2 && ntime && nonce && up_pool >= 0) {
+        const size_t want_en2_hex = info.en2_len >= 2 ? (size_t) (info.en2_len - 1) * 2 : 0;
+        if (job_id && en2 && ntime && nonce && up_pool >= 0 && want_en2_hex && strlen(en2) == want_en2_hex) {
             char full_en2[68];
             snprintf(full_en2, sizeof(full_en2), "a%x%s", (unsigned) (c.idx & 0x0f), en2);
             ok = pools::submit_raw(up_pool, job_id, full_en2, ntime, nonce, ver);
@@ -178,6 +182,14 @@ static void proxy_task(void *)
                 close(lfd);
                 lfd = -1;
             }
+            if (have_job) {
+                free(cur_job.coinb1);
+                free(cur_job.coinb2);
+                cur_job = {};
+                cur_pool = -1;
+                cur_gen = 0;
+                have_job = false;
+            }
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;
         }
@@ -202,6 +214,14 @@ static void proxy_task(void *)
         }
         // Check upstream job updates
         int p = pools::active_pool();
+        if (p < 0 && have_job) {
+            free(cur_job.coinb1);
+            free(cur_job.coinb2);
+            cur_job = {};
+            cur_pool = -1;
+            cur_gen = 0;
+            have_job = false;
+        }
         if (p >= 0 && (p != cur_pool || pools::generation(p) != cur_gen)) {
             uint32_t gen = (p == cur_pool) ? cur_gen : 0;
             StratumJob next_job = {};
@@ -275,7 +295,7 @@ static void proxy_task(void *)
                 c.fill += (uint16_t) r;
                 c.buf[c.fill] = 0;
                 char *start = c.buf, *nl;
-                while ((nl = strchr(start, '\n')) != nullptr) {
+                while (c.fd >= 0 && (nl = strchr(start, '\n')) != nullptr) {
                     *nl = 0;
                     if (c.discard_line) {
                         c.discard_line = false;
@@ -284,6 +304,7 @@ static void proxy_task(void *)
                     }
                     start = nl + 1;
                 }
+                if (c.fd < 0) continue;
                 size_t rem = strlen(start);
                 if (start != c.buf) memmove(c.buf, start, rem + 1);
                 if (rem >= RX_BUF_SZ - 1) {

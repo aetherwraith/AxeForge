@@ -42,10 +42,16 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void save()
 {
+    Totals tot;
+    Periods per;
+    portENTER_CRITICAL(&s_mux);
+    tot = s_tot;
+    per = s_per;
+    portEXIT_CRITICAL(&s_mux);
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, "tot", &s_tot, sizeof(s_tot));
-    nvs_set_blob(h, "per", &s_per, sizeof(s_per));
+    nvs_set_blob(h, "tot", &tot, sizeof(tot));
+    nvs_set_blob(h, "per", &per, sizeof(per));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -97,20 +103,23 @@ void tick()
     struct tm tm;
     if (weather::local_time(&tm)) {
         int32_t day = tm.tm_yday + 1000 * tm.tm_year;
+        const int32_t week = (tm.tm_year + 1900) * 100 + (tm.tm_yday + 7 - (tm.tm_wday + 6) % 7) / 7;
+        const int32_t month = (tm.tm_year + 1900) * 100 + tm.tm_mon + 1;
+        uint32_t now_u = (uint32_t) time(NULL);
+        portENTER_CRITICAL(&s_mux);
         if (day != s_tot.day) {  // a new day (or the first one since the clock synced)
             s_tot.day = day;
             s_tot.kwh_today = s_tot.cost_today = 0;
             dirty = true;
         }
         if (!s_tot.since) {
-            s_tot.since = (uint32_t) time(NULL);
+            s_tot.since = now_u;
             dirty = true;
         }
         // ISO-ish week: Monday first, counted from the first Monday of the year
-        const int32_t week = (tm.tm_year + 1900) * 100 + (tm.tm_yday + 7 - (tm.tm_wday + 6) % 7) / 7;
-        const int32_t month = (tm.tm_year + 1900) * 100 + tm.tm_mon + 1;
         if (week != s_per.week) { s_per.week = week, s_per.kwh_week = s_per.cost_week = 0; dirty = true; }
         if (month != s_per.month) { s_per.month = month, s_per.kwh_month = s_per.cost_month = 0; dirty = true; }
+        portEXIT_CRITICAL(&s_mux);
     }
     // a plug at the wall measures the power supply too: when there is one, it counts
     const float wall = plug::wall();

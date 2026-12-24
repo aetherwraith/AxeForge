@@ -6,6 +6,24 @@
 #include <string.h>
 #include "mbedtls/sha256.h"
 #include "mining/payout.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+static void *cb_alloc(size_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
+}
+#else
+static void *cb_alloc(size_t n) { return malloc(n); }
+#endif
+
+static char *cb_strdup(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *p = (char *) cb_alloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
 
 // 0x00000000FFFF0000...0000 as a double
 static const double TRUEDIFFONE = 26959535291011309493156476344723991336010898738574164086137773096960.0;
@@ -158,16 +176,26 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
     // (pools.cpp only accepts 1..16; never index the buffer with anything else)
     if (en2_len > 16) en2_len = 16;
     if (en2_len < 1) en2_len = 1;
-    snprintf(w.extranonce2, sizeof(w.extranonce2), "%0*lx", en2_len * 2, (unsigned long) en2);
+    uint32_t m_en2 = en2_len < 4 ? (en2 & ((1u << (en2_len * 8)) - 1)) : en2;
+    snprintf(w.extranonce2, sizeof(w.extranonce2), "%0*lx", en2_len * 2, (unsigned long) m_en2);
     w.extranonce2[en2_len * 2] = 0;
 
     // coinbase = coinb1 + en1 + en2 + coinb2
-    // 4-slot LRU cache of decoded coinb1+en1 and coinb2 so Split mode doesn't thrash
+    // 4-slot LRU cache of decoded coinb1+en1 and coinb2 in PSRAM so Split mode doesn't thrash
     struct CbCache {
         char *cb1 = nullptr, *cb2 = nullptr, *en1 = nullptr;
         uint8_t *pre = nullptr, *post = nullptr;
         size_t pre_len = 0, post_len = 0;
         uint32_t seq = 0;
+        void clear()
+        {
+            free(cb1); free(cb2); free(en1);
+            free(pre); free(post);
+            cb1 = cb2 = en1 = nullptr;
+            pre = post = nullptr;
+            pre_len = post_len = 0;
+            seq = 0;
+        }
     };
     static CbCache s_cb[4];
     static uint32_t s_cb_seq = 0;
@@ -183,41 +211,44 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
         ce = &s_cb[0];
         for (auto &c : s_cb)
             if (c.seq < ce->seq) ce = &c;
-        free(ce->cb1); free(ce->cb2); free(ce->en1);
-        free(ce->pre); free(ce->post);
-        ce->cb1 = strdup(sj.coinb1);
-        ce->cb2 = strdup(sj.coinb2);
-        ce->en1 = strdup(extranonce1);
+        ce->clear();
         size_t l1 = strlen(sj.coinb1), le1 = strlen(extranonce1), l2 = strlen(sj.coinb2);
-        ce->pre_len = (l1 + le1) / 2;
-        ce->post_len = l2 / 2;
-        ce->pre = ce->pre_len ? (uint8_t *) malloc(ce->pre_len) : nullptr;
-        ce->post = ce->post_len ? (uint8_t *) malloc(ce->post_len) : nullptr;
+        size_t pre_len = (l1 + le1) / 2;
+        size_t post_len = l2 / 2;
+        ce->cb1 = cb_strdup(sj.coinb1);
+        ce->cb2 = cb_strdup(sj.coinb2);
+        ce->en1 = cb_strdup(extranonce1);
+        ce->pre = pre_len ? (uint8_t *) cb_alloc(pre_len) : nullptr;
+        ce->post = post_len ? (uint8_t *) cb_alloc(post_len) : nullptr;
+        if (!ce->cb1 || !ce->cb2 || !ce->en1 || (pre_len && !ce->pre) || (post_len && !ce->post)) {
+            ce->clear();
+            w.valid = false;
+            return;
+        }
         if (ce->pre) {
-            size_t p = hex2bin(sj.coinb1, ce->pre, ce->pre_len);
-            p += hex2bin(extranonce1, ce->pre + p, ce->pre_len - p);
+            size_t p = hex2bin(sj.coinb1, ce->pre, pre_len);
+            p += hex2bin(extranonce1, ce->pre + p, pre_len - p);
             ce->pre_len = p;
         }
-        if (ce->post) ce->post_len = hex2bin(sj.coinb2, ce->post, ce->post_len);
+        if (ce->post) ce->post_len = hex2bin(sj.coinb2, ce->post, post_len);
     }
     ce->seq = ++s_cb_seq;
-    size_t le2 = strlen(w.extranonce2) / 2;
-    size_t bin_len = ce->pre_len + le2 + ce->post_len;
-    uint8_t cb_stack[512];
-    uint8_t *cb_heap = bin_len > sizeof(cb_stack) ? (uint8_t *) malloc(bin_len) : nullptr;
-    if (bin_len > sizeof(cb_stack) && !cb_heap) {
-        w.valid = false;
-        return;
-    }
-    uint8_t *cb = cb_heap ? cb_heap : cb_stack;
-    size_t o = 0;
-    if (ce->pre && ce->pre_len) { memcpy(cb + o, ce->pre, ce->pre_len); o += ce->pre_len; }
-    o += hex2bin(w.extranonce2, cb + o, bin_len - o);
-    if (ce->post && ce->post_len) { memcpy(cb + o, ce->post, ce->post_len); o += ce->post_len; }
 
-    uint8_t pair[64];
-    dsha256(cb, o, pair);
-    free(cb_heap);
+    uint8_t en2_bin[16];
+    size_t le2 = hex2bin(w.extranonce2, en2_bin, sizeof(en2_bin));
+
+    // Stream double-SHA256 directly over (pre, en2_bin, post): zero per-job heap alloc or memcpy
+    uint8_t first[32], pair[64];
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, 0);
+    if (ce->pre && ce->pre_len) mbedtls_sha256_update(&ctx, ce->pre, ce->pre_len);
+    if (le2) mbedtls_sha256_update(&ctx, en2_bin, le2);
+    if (ce->post && ce->post_len) mbedtls_sha256_update(&ctx, ce->post, ce->post_len);
+    mbedtls_sha256_finish(&ctx, first);
+    mbedtls_sha256_free(&ctx);
+    mbedtls_sha256(first, 32, pair, 0);
+
     for (int i = 0; i < sj.n_merkle; i++) {
         memcpy(pair + 32, sj.merkle[i], 32);
         dsha256(pair, 64, pair);
@@ -269,7 +300,7 @@ double nbits_to_difficulty(uint32_t nbits)
 uint32_t block_height_from_coinb1(const char *coinb1)
 {
     // version(4) + vin count(1) + prevout(36) + script len(1) => push opcode
-    if (strlen(coinb1) < 86 + 8) return 0;
+    if (!coinb1 || strlen(coinb1) < 86 + 8) return 0;
     uint8_t push;
     hex2bin(coinb1 + 84, &push, 1);
     if (push < 1 || push > 4) return 0;
@@ -302,7 +333,10 @@ void describe_template(const StratumJob &sj, const char *en1, int en2_len, Block
     reverse(ph, 32);
     bin2hex(ph, 32, t.prev_hash);
 
-    if (sj.fixed_root) return;  // the pool shows no coinbase on a standard channel
+    if (sj.fixed_root) {
+        t.valid = true;
+        return;  // the pool shows no coinbase on a standard channel
+    }
 
     // rebuild the coinbase with a zero extranonce2 and walk its outputs
     if (en2_len < 0 || en2_len > 16) return;  // pools.cpp refuses these; never size a buffer from one

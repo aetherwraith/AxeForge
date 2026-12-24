@@ -410,12 +410,22 @@ void read_telemetry()
         g_state.iin = g_state.vin > 1 ? g_state.pin / g_state.vin : 0;
         return;
     }
-    g_state.vin = tps53647::vin();
-    g_state.iin = tps53647::iin();
-    g_state.pin = tps53647::pin();
+    float vin = tps53647::vin();
+    if (!isnan(vin)) g_state.vin = vin;
+    float iin = tps53647::iin();
+    if (!isnan(iin)) g_state.iin = iin;
+    float pin = tps53647::pin();
+    if (!isnan(pin)) g_state.pin = pin;
     float v = tps53647::vout();
     if (!isnan(v)) g_state.vout = v;  // a failed read keeps the last value
-    g_state.iout = tps53647::iout();
+    float io = tps53647::iout();
+    if (!isnan(io)) g_state.iout = io;
+}
+
+void log_regulator(const char *why)
+{
+    if (s_rev7) tps546::log_status(why);
+    else tps53647::log_status(why);
 }
 
 Error check_faults()

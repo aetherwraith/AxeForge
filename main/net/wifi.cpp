@@ -154,6 +154,12 @@ static void setup_ap_task(void *)
         snprintf((char *) ap.ap.password, sizeof(ap.ap.password), "%s", g_state.ap_pass);
         ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
     }
+    // If Wi-Fi or Ethernet came up while this task was spawning, don't tear into SetupAP
+    if (s_connected || eth::up()) {
+        s_setup_starting = false;
+        vTaskDelete(NULL);
+        return;
+    }
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     strncpy(g_state.ap_ssid, (char *) ap.ap.ssid, sizeof(g_state.ap_ssid) - 1);
@@ -408,7 +414,7 @@ cJSON *scan()
     wifi_scan_config_t sc = {};
     sc.show_hidden = false;
     if (esp_wifi_scan_start(&sc, true) != ESP_OK) {
-        if (was_off && settings::get().eth_only) {
+        if (was_off && (settings::get().eth_only || !settings::get().wifi_ssid[0])) {
             s_radio_off = true;
             esp_wifi_stop();
         }
@@ -417,7 +423,7 @@ cJSON *scan()
     uint16_t n = 24;
     wifi_ap_record_t *recs = (wifi_ap_record_t *) calloc(n, sizeof(wifi_ap_record_t));
     if (!recs) {
-        if (was_off && settings::get().eth_only) {
+        if (was_off && (settings::get().eth_only || !settings::get().wifi_ssid[0])) {
             s_radio_off = true;
             esp_wifi_stop();
         }

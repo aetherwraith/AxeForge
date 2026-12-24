@@ -103,7 +103,7 @@ static void task(void *)
         vTaskDelay(pdMS_TO_TICKS(1000));
         hr += s.hashrate_ghs;
         err += s.error_pct;
-        pw += s.pin;
+        if (!isnan(s.pin) && s.pin > 0) pw += s.pin;
         exp_ghs += s.expected_ghs;
         n++;
         snprintf(s_steps[4].detail, sizeof(s_steps[4].detail), "measuring, %d s left", MEASURE_S - t - 1);

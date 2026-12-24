@@ -60,7 +60,7 @@ static void dns_task(void *)
     int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s < 0) {
         ESP_LOGE(TAG, "socket failed");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
     }
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
@@ -69,7 +69,7 @@ static void dns_task(void *)
     if (bind(s, (sockaddr *) &addr, sizeof(addr)) != 0) {
         ESP_LOGE(TAG, "bind :53 failed");
         close(s);
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
     }
     uint8_t buf[512];
     while (true) {

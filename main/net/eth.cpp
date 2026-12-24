@@ -222,6 +222,9 @@ void start()
     esp_eth_config_t cfg = ETH_DEFAULT_CONFIG(mac, phy);
     esp_eth_handle_t h = NULL;
     if (!mac || !phy || esp_eth_driver_install(&cfg, &h) != ESP_OK) {
+        if (mac) mac->del(mac);
+        if (phy) phy->del(phy);
+        s_present = false;
         ESP_LOGE(TAG, "Ethernet driver failed to start");
         return;
     }

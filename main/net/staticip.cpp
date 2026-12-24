@@ -8,6 +8,7 @@
 #include "lwip/ip4_addr.h"
 
 #include "core/incidents.h"
+#include "core/net_util.h"
 #include "core/settings.h"
 #include "core/state.h"
 
@@ -26,16 +27,7 @@ static const char *NAME[2] = {"Wi-Fi", "Ethernet"};
 
 static bool parse(const char *s, uint32_t *out)
 {
-    ip4_addr_t a;
-    // ip4addr_aton also takes "1.2" and hex: ask for the four plain numbers
-    int dots = 0;
-    for (const char *p = s; *p; p++) {
-        if (*p == '.') dots++;
-        else if (*p < '0' || *p > '9') return false;
-    }
-    if (dots != 3 || !ip4addr_aton(s, &a) || !a.addr) return false;
-    *out = a.addr;
-    return true;
+    return net_util::parse_ipv4(s, out);
 }
 
 // On lwIP's own task: has the router's MAC address been learned? If not, ask.

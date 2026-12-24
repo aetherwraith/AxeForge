@@ -63,7 +63,7 @@ static int stops_in_week(int i)
     const uint32_t now = now_s();
     int n = 0;
     for (uint32_t t : s_stops.t[i])
-        if (t && (!now || now - t < WEAK_WINDOW_S)) n++;
+        if (t && (t == 1 || !now || now - t < WEAK_WINDOW_S)) n++;
     return n;
 }
 
@@ -218,6 +218,9 @@ void reset()
 {
     memset(&s_base, 0, sizeof(s_base));
     memset(s_min_sum, 0, sizeof(s_min_sum));
+    for (auto &row : s_hourly)
+        for (float &v : row) v = NAN;
+    s_head = s_n = s_ok_min = 0;
     s_min_n = 0;
     s_drop = 0;
     s_low_min = 0;

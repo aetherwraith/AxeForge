@@ -44,6 +44,10 @@ CHECKED = [
     ("get", "/api/swarm", "main/net/swarm.cpp", "to_json"),
     ("get", "/api/otp", "main/net/web.cpp", "otp_get"),
     ("post", "/api/otp", "main/net/web.cpp", "otp_post"),
+    ("get", "/api/poolstats", "main/net/poolstats.cpp", "json"),
+    ("get", "/api/bests", "main/mining/stats.cpp", "days_json"),
+    ("get", "/api/incidents", "main/core/incidents.cpp", "json"),
+    ("get", "/api/selftest", "main/core/selftest.cpp", "json"),
 ]
 # The endpoints live mode fetches.
 LIVE = ["/api/status", "/api/settings", "/api/pools", "/api/swarm", "/api/otp"]
@@ -104,7 +108,7 @@ def function_body(rel, name):
 def find_producer(call):
     """'price::json' -> (file, body) of `cJSON *json()` inside `namespace price`."""
     ns, _, fn = call.rpartition("::")
-    for d in ("main/core", "main/net", "main/ui", "main/hw", "main"):
+    for d in ("main/core", "main/net", "main/ui", "main/hw", "main/mining", "main/stratum", "main"):
         full = os.path.join(ROOT, d)
         if not os.path.isdir(full):
             continue
@@ -402,6 +406,29 @@ def compare_live(spec, code, s, path, errors):
             compare_live(spec, code.props[k], props[k], path + "." + k, errors)
 
 
+def check_uri_handlers(spec, errors):
+    """Verify web.cpp max_uri_handlers >= len(uris) and every /api/* route is in openapi.yaml."""
+    body = function_body("main/net/web.cpp", "start")
+    m_max = re.search(r"max_uri_handlers\s*=\s*(\d+)\s*;", body)
+    m_arr = re.search(r"uris\s*\[\s*\]\s*=\s*\{(.*?)\}\s*;", body, re.S)
+    if not m_max or not m_arr:
+        errors.append("web.cpp start(): could not parse max_uri_handlers or uris[]")
+        return
+    max_h = int(m_max.group(1))
+    entries = re.findall(r'\{\s*"([^"]+)"\s*,\s*HTTP_(GET|POST)\b', m_arr.group(1))
+    if len(entries) > max_h:
+        errors.append("web.cpp: %d URI handlers registered but cfg.max_uri_handlers = %d" % (len(entries), max_h))
+    spec_paths = spec.get("paths") or {}
+    for uri, method in entries:
+        if not uri.startswith("/api/"):
+            continue
+        m_low = method.lower()
+        if uri not in spec_paths or m_low not in (spec_paths.get(uri) or {}):
+            errors.append("web.cpp: %s %s is registered in firmware but missing from docs/openapi.yaml" % (method, uri))
+    if not errors:
+        print("source URI table (%d/%d handlers): ok" % (len(entries), max_h))
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -412,6 +439,7 @@ def main():
     with open(SPEC, encoding="utf-8") as f:
         spec = yaml.safe_load(f)
     errors = []
+    check_uri_handlers(spec, errors)
 
     for method, path, rel, fn in CHECKED:
         before = len(errors)

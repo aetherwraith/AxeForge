@@ -8,6 +8,8 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/notify.h"
+#include "net/plug.h"
+#include "net/price.h"
 #include "net/weather.h"
 
 static double s_ghs_sum = 0;   // hashrate summed once a minute
@@ -45,7 +47,9 @@ void tick_minute()
         reset_window();
     }
     s_ghs_sum += g_state.hashrate_ghs;
-    if (!isnan(g_state.pin) && g_state.pin > 0) s_wh += g_state.pin / 60.0;
+    const float wall = plug::wall();
+    const float w = !isnan(wall) ? wall : (!isnan(g_state.pin) ? g_state.pin : 0.0f);
+    if (w > 0) s_wh += w / 60.0;
     if (g_state.temp_ok && g_state.chip_temp_max > s_tmax) s_tmax = g_state.chip_temp_max;
     s_minutes++;
 
@@ -61,7 +65,12 @@ void tick_minute()
     fmt_diff(g_state.session_best, best, sizeof(best));
     const uint32_t events = incidents::added() - s_incidents0;
     char cost[32] = "";
-    if (c.energy_price > 0) snprintf(cost, sizeof(cost), " (%.2f %s)", s_wh / 1000.0 * c.energy_price, c.currency);
+    double rate = c.energy_price > 0 ? c.energy_price : NAN;
+    if (isnan(rate)) {
+        float mkt = price::market_ct_kwh();
+        if (!isnan(mkt)) rate = mkt / 100.0;
+    }
+    if (!isnan(rate) && rate > 0) snprintf(cost, sizeof(cost), " (%.2f %s)", s_wh / 1000.0 * rate, c.currency);
     notify::post(NOTIFY_REPORT,
                  "Daily report, last %.0f h: %.2f TH/s average, %lu shares, best share since boot %s, %.2f kWh%s, "
                  "hottest chip %.0f C, %lu %s in the History.",

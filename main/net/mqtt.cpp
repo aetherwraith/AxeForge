@@ -74,7 +74,7 @@ static void announce_one(const char *kind, const char *id, const char *name, con
     if (dev_class[0]) append(",\"dev_cla\":\"%s\"", dev_class);
     if (icon[0]) append(",\"ic\":\"%s\"", icon);
     append("}");
-    esp_mqtt_client_publish(s_client, t, cfg, 0, 1, 1);
+    esp_mqtt_client_publish(s_client, t, cfg, 0, 0, 1);  // QoS 0 retained: avoids 18 simultaneous QoS-1 outbox buffers in internal RAM
 }
 
 static void announce()
@@ -131,18 +131,18 @@ static void publish_state()
     if (!isfinite(th)) th = 0.0f;
     char js[576], t[64];
     const float sx = solar::export_w();
+    auto sf = [](float v) { return isfinite(v) ? v : 0.0f; };
+    auto sd = [](double v) { return isfinite(v) ? v : 0.0; };
     snprintf(js, sizeof(js),
              "{\"hashrate\":%.3f,\"power\":%.1f,\"chip_temp\":%.1f,\"vr_temp\":%.1f,\"fan\":%u,\"efficiency\":%.1f,"
              "\"frequency\":%u,\"vin\":%.2f,\"shares\":%lu,\"best\":%.0f,\"best_session\":%.0f,\"uptime\":%lu,"
              "\"status\":\"%s\",\"quiet_on\":\"%s\",\"heater_on\":\"%s\",\"quiet_now\":%s,"
              "\"throttle_pct\":%u,\"solar_export\":%.0f}",
-             th, isnan(s.pin) ? 0 : s.pin, isnan(s.chip_temp_max) ? 0 : s.chip_temp_max,
-             isnan(s.vr_temp) ? 0 : s.vr_temp, s.fan_pct,
-             th > 0.01f && !isnan(s.pin) ? s.pin / th : 0, s.freq_mhz, isnan(s.vin) ? 0 : s.vin,
-             (unsigned long) s.shares_accepted, isnan(s.best_diff) ? 0 : s.best_diff,
-             isnan(s.session_best) ? 0 : s.session_best, (unsigned long) s.uptime_s,
+             th, sf(s.pin), sf(s.chip_temp_max), sf(s.vr_temp), s.fan_pct,
+             th > 0.01f && isfinite(s.pin) ? s.pin / th : 0.0f, s.freq_mhz, sf(s.vin),
+             (unsigned long) s.shares_accepted, sd(s.best_diff), sd(s.session_best), (unsigned long) s.uptime_s,
              status_name(s.status), c.quiet_on ? "ON" : "OFF", c.heater_on ? "ON" : "OFF", s.quiet ? "true" : "false",
-             throttle::pct(), isnan(sx) ? 0.0f : roundf(sx));
+             throttle::pct(), isfinite(sx) ? roundf(sx) : 0.0f);
     topic(t, sizeof(t), "state");
     esp_mqtt_client_publish(s_client, t, js, 0, 0, 0);
 }
@@ -168,9 +168,9 @@ static void on_event(void *, esp_event_base_t, int32_t id, void *data)
         break;
     case MQTT_EVENT_DATA: {
         if (!e->topic || e->current_data_offset != 0) break;
-        char t[80], v[16];
+        char t[80], v[16] = "";
         snprintf(t, sizeof(t), "%.*s", e->topic_len, e->topic);
-        snprintf(v, sizeof(v), "%.*s", e->data_len, e->data);
+        if (e->data && e->data_len > 0) snprintf(v, sizeof(v), "%.*s", e->data_len, e->data);
         const char *leaf = strncmp(t, s_base, strlen(s_base)) ? "" : t + strlen(s_base);
         const bool on = !strcasecmp(v, "ON");
         Settings &c = settings::get();
@@ -182,7 +182,7 @@ static void on_event(void *, esp_event_base_t, int32_t id, void *data)
             c.heater_on = on;
             settings::save_later();
             ESP_LOGI(TAG, "Home Assistant: heater mode %s", on ? "on" : "off");
-        } else if (!strcmp(leaf, "/restart/set")) {
+        } else if (!strcmp(leaf, "/restart/set") && !strcasecmp(v, "PRESS")) {
             web::restart("Home Assistant (MQTT)");
         }
         if (s_task) xTaskNotifyGive(s_task);  // send the new state now

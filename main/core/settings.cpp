@@ -7,6 +7,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
@@ -20,6 +21,14 @@ static Settings s_settings;
 // Guards the pool usernames, which the web server rewrites while the job task
 // reads them for the payout check. Held only for the copy itself.
 static portMUX_TYPE s_user_mux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t s_save_lock = nullptr;
+
+// Erase optional empty strings instead of storing "" (saves 2 NVS entries each).
+static void set_opt_str(nvs_handle_t h, const char *key, const char *val)
+{
+    if (val && val[0]) nvs_set_str(h, key, val);
+    else nvs_erase_key(h, key);
+}
 
 static void get_str(nvs_handle_t h, const char *key, char *dst, size_t len)
 {
@@ -230,9 +239,10 @@ void load()
     size_t len = 0;
     if (nvs_get_str(h, "pools", NULL, &len) == ESP_OK && len > 1) {
         char *json = (char *) malloc(len);
-        nvs_get_str(h, "pools", json, &len);
-        pools_from_json(json);
-        free(json);
+        if (json) {
+            if (nvs_get_str(h, "pools", json, &len) == ESP_OK) pools_from_json(json);
+            free(json);
+        }
     } else {
         // migrate the single-pool settings from earlier versions
         PoolCfg &p = s.pools[0];
@@ -397,26 +407,31 @@ void flush()
 
 void save()
 {
+    if (!s_save_lock) s_save_lock = xSemaphoreCreateMutex();
+    if (s_save_lock) xSemaphoreTake(s_save_lock, portMAX_DELAY);
     nvs_handle_t h;
     if (nvs_open("axeforge", NVS_READWRITE, &h) != ESP_OK) {
         ESP_LOGE(TAG, "nvs_open failed");
+        if (s_save_lock) xSemaphoreGive(s_save_lock);
         return;
     }
     const Settings &s = s_settings;
     nvs_set_str(h, "ssid", s.wifi_ssid);
     nvs_set_str(h, "wpass", s.wifi_pass);
     nvs_set_u8(h, "wtrial", s.wifi_trial);
-    nvs_set_str(h, "ssidold", s.wifi_old_ssid);
-    nvs_set_str(h, "wpassold", s.wifi_old_pass);
-    nvs_set_str(h, "ipwifi", s.ip_wifi);
-    nvs_set_str(h, "ipeth", s.ip_eth);
-    nvs_set_str(h, "ipmask", s.ip_mask);
-    nvs_set_str(h, "ipgw", s.ip_gw);
-    nvs_set_str(h, "ipdns", s.ip_dns);
+    set_opt_str(h, "ssidold", s.wifi_old_ssid);
+    set_opt_str(h, "wpassold", s.wifi_old_pass);
+    set_opt_str(h, "ipwifi", s.ip_wifi);
+    set_opt_str(h, "ipeth", s.ip_eth);
+    set_opt_str(h, "ipmask", s.ip_mask);
+    set_opt_str(h, "ipgw", s.ip_gw);
+    set_opt_str(h, "ipdns", s.ip_dns);
     nvs_set_str(h, "host", s.hostname);
     char *pools = pools_to_json();
-    nvs_set_str(h, "pools", pools);
-    free(pools);
+    if (pools) {
+        nvs_set_str(h, "pools", pools);
+        free(pools);
+    }
     nvs_set_u8(h, "pmode", (uint8_t) s.pool_mode);
     nvs_set_u8(h, "chipwork", s.chip_workers);
     nvs_set_u16(h, "freq", s.freq_mhz);
@@ -448,7 +463,7 @@ void save()
     nvs_set_u8(h, "defpage", s.default_page);
     nvs_set_u8(h, "rotate", s.page_rotate_s);
     nvs_set_u8(h, "rot180", s.rotate_180);
-    nvs_set_str(h, "city", s.city);
+    set_opt_str(h, "city", s.city);
     set_float(h, "lat", s.lat);
     set_float(h, "lon", s.lon);
     nvs_set_u8(h, "fahr", s.fahrenheit);
@@ -459,9 +474,9 @@ void save()
     nvs_set_u8(h, "payfee", s.payout_max_fee);
     nvs_set_u16(h, "jobms", s.job_ms);
     nvs_set_u32(h, "vrhz", s.vr_hz);
-    nvs_set_str(h, "discord", s.discord_url);
-    nvs_set_str(h, "tgtoken", s.tg_token);
-    nvs_set_str(h, "tgchat", s.tg_chat);
+    set_opt_str(h, "discord", s.discord_url);
+    set_opt_str(h, "tgtoken", s.tg_token);
+    set_opt_str(h, "tgchat", s.tg_chat);
     nvs_set_u8(h, "notify", s.notify_events);
     nvs_set_u8(h, "bap", s.bap_on);
     nvs_set_u8(h, "blesetup", s.ble_setup);
@@ -471,8 +486,8 @@ void save()
     nvs_set_u8(h, "priceon", s.price_on);
     nvs_set_u8(h, "pricesrc", s.price_src);
     nvs_set_str(h, "pricezone", s.price_zone);
-    nvs_set_str(h, "priceurl", s.price_url);
-    nvs_set_str(h, "pricepath", s.price_path);
+    set_opt_str(h, "priceurl", s.price_url);
+    set_opt_str(h, "pricepath", s.price_path);
     set_float(h, "pricemax", s.price_max);
     set_float(h, "eprice", s.energy_price);
     nvs_set_str(h, "currency", s.currency);
@@ -480,7 +495,7 @@ void save()
     nvs_set_u8(h, "ffl1", s.fan_floor_pct[1]);
     nvs_set_u8(h, "quietsh", s.quiet_shares);
     nvs_set_u8(h, "cerrwarn", s.chip_err_warn_pct);
-    nvs_set_str(h, "apitok", s.api_token);
+    set_opt_str(h, "apitok", s.api_token);
     nvs_set_u8(h, "quieton", s.quiet_on);
     nvs_set_u8(h, "quietfrom", s.quiet_from);
     nvs_set_u8(h, "quietto", s.quiet_to);
@@ -490,11 +505,11 @@ void save()
     nvs_set_u8(h, "rephour", s.report_hour);
     nvs_set_u8(h, "solaron", s.solar_on);
     nvs_set_u8(h, "solartype", s.solar_type);
-    nvs_set_str(h, "solarhost", s.solar_host);
-    nvs_set_str(h, "solartok", s.solar_token);
+    set_opt_str(h, "solarhost", s.solar_host);
+    set_opt_str(h, "solartok", s.solar_token);
     nvs_set_u16(h, "solarbase", s.solar_base_w);
-    nvs_set_str(h, "solarurl", s.solar_url);
-    nvs_set_str(h, "solarpath", s.solar_path);
+    set_opt_str(h, "solarurl", s.solar_url);
+    set_opt_str(h, "solarpath", s.solar_path);
     nvs_set_u8(h, "solarinv", s.solar_invert);
     nvs_set_u16(h, "solarfull", s.solar_full_w);
     nvs_set_u8(h, "solarlow", s.solar_low_pct);
@@ -507,30 +522,32 @@ void save()
     nvs_set_u16(h, "fleetw", s.fleet_budget_w);
     nvs_set_u8(h, "fleetc", s.fleet_temp_c);
     nvs_set_u16(h, "mpfee", s.mempool_fee_alert);
-    nvs_set_str(h, "mppool", s.mempool_pool_alert);
+    set_opt_str(h, "mppool", s.mempool_pool_alert);
     nvs_set_u8(h, "mqtton", s.mqtt_on);
-    nvs_set_str(h, "mqtturi", s.mqtt_uri);
-    nvs_set_str(h, "mqttuser", s.mqtt_user);
-    nvs_set_str(h, "mqttpass", s.mqtt_pass);
+    set_opt_str(h, "mqtturi", s.mqtt_uri);
+    set_opt_str(h, "mqttuser", s.mqtt_user);
+    set_opt_str(h, "mqttpass", s.mqtt_pass);
     nvs_set_str(h, "mqttpre", s.mqtt_prefix);
-    nvs_set_str(h, "updurl", s.update_url);
+    set_opt_str(h, "updurl", s.update_url);
     nvs_set_u8(h, "updsrc", s.update_src);
     nvs_set_u8(h, "updbeta", s.update_beta);
     nvs_set_u8(h, "plugon", s.plug_on);
     nvs_set_u8(h, "plugtype", s.plug_type);
-    nvs_set_str(h, "plughost", s.plug_host);
-    nvs_set_str(h, "plugpath", s.plug_path);
+    set_opt_str(h, "plughost", s.plug_host);
+    set_opt_str(h, "plugpath", s.plug_path);
     set_float(h, "plugratio", s.plug_ratio);
     nvs_set_u8(h, "schedon", s.sched_on);
-    nvs_set_str(h, "sched", s.sched);
+    set_opt_str(h, "sched", s.sched);
     nvs_set_u8(h, "schedeco", s.sched_eco_pct);
     nvs_set_str(h, "fcurve", s.fan_curve);
     nvs_set_str(h, "lang", s.lang);
     nvs_set_u8(h, "poolsmart", s.pool_smart);
     nvs_set_u8(h, "poolrej", s.pool_rej_pct);
     nvs_set_u16(h, "poolslow", s.pool_slow_ms);
-    nvs_commit(h);
+    esp_err_t ce = nvs_commit(h);
+    if (ce != ESP_OK) ESP_LOGE(TAG, "nvs_commit failed: %s", esp_err_to_name(ce));
     nvs_close(h);
+    if (s_save_lock) xSemaphoreGive(s_save_lock);
 }
 
 bool valid_hostname(const char *h)

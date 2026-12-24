@@ -38,16 +38,16 @@ static bool send_json(const char *url, const char *body)
 static void deliver(const char *text)
 {
     const Settings &s = settings::get();
-    char line[MSG_LEN + 48], esc[MSG_LEN * 2 + 64];
+    static char line[MSG_LEN + 48], esc[MSG_LEN * 2 + 64];
     snprintf(line, sizeof(line), "%s: %s", g_state.hostname[0] ? g_state.hostname : "AxeForge", text);
     json_escape(line, esc, sizeof(esc));
     if (s.discord_url[0]) {
-        char body[sizeof(esc) + 32];
+        static char body[sizeof(esc) + 32];
         snprintf(body, sizeof(body), "{\"content\":\"%s\"}", esc);
         send_json(s.discord_url, body);
     }
     if (s.tg_token[0] && s.tg_chat[0]) {
-        char url[128], chat_esc[64], body[sizeof(esc) + 112];
+        static char url[128], chat_esc[64], body[sizeof(esc) + 112];
         snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/sendMessage", s.tg_token);
         json_escape(s.tg_chat, chat_esc, sizeof(chat_esc));
         snprintf(body, sizeof(body), "{\"chat_id\":\"%s\",\"text\":\"%s\"}", chat_esc, esc);

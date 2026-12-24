@@ -92,7 +92,7 @@ void tick()
         incidents::add(incidents::Fault, "Supply dipped to %.2f V at %.0f W", v, g_state.pin);
     }
     sum_v += v;
-    sum_w += g_state.pin;
+    if (!isnan(g_state.pin) && g_state.pin >= 0) sum_w += g_state.pin;
     if (++n < AVG_S) return;
 
     s_st.load_v = (float) (sum_v / n);

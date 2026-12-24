@@ -17,7 +17,7 @@ static const char *TAG = "tps53647";
 #define CLEAR_FAULTS 0x03
 #define RESTORE_DEFAULT_ALL 0x12
 #define VOUT_COMMAND 0x21
-#define VOUT_MAX 0x24
+#define CMD_VOUT_MAX 0x24
 #define IOUT_OC_FAULT_LIMIT 0x46
 #define IOUT_OC_WARN_LIMIT 0x4A
 #define OT_FAULT_LIMIT 0x4F
@@ -53,9 +53,9 @@ static uint16_t float_to_slinear11(float x) { return pmbus_util::float_to_slinea
 
 static float read_linear(uint8_t reg)
 {
-    if (!s_initialized) return 0.0f;
+    if (!s_initialized) return NAN;
     uint16_t v = 0;
-    if (i2c_bus::read_word_le(ADDR, reg, &v) != ESP_OK) return 0.0f;
+    if (i2c_bus::read_word_le(ADDR, reg, &v) != ESP_OK) return NAN;
     return slinear11_to_float(v);
 }
 
@@ -109,7 +109,7 @@ bool init(int phases, int imax_a, float ifault_a)
         // TPS53667 extras, as the reference firmware sets them for the NerdOctaxe-g:
         // all phases on, no phase shedding, 45 A per-phase limit, 6 V UVLO
         i2c_bus::write_byte(ADDR, MFR_24_PHASE_EN, 0x00);
-        i2c_bus::write_word_le(ADDR, VOUT_MAX, (uint16_t) ((int) ((1.4f - HW_MIN_VOLTAGE) / 0.005f) + 1));
+        i2c_bus::write_word_le(ADDR, CMD_VOUT_MAX, (uint16_t) ((int) ((1.4f - HW_MIN_VOLTAGE) / 0.005f) + 1));
         i2c_bus::write_byte(ADDR, MFR_00_PHASE_OC, 0x07);
         i2c_bus::write_byte(ADDR, MFR_16_UVLO, 0x01);
         i2c_bus::write_word_le(ADDR, MFR_19, 0x0003);

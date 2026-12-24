@@ -35,7 +35,7 @@ endif()
 file(GLOB_RECURSE SRCS "*.cpp" "*.c")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT AF_HAS_LCD)
     # no LCD: the OLED module (ui/oled.cpp) stands in for the LVGL screen UI
-    list(FILTER SRCS EXCLUDE REGEX ".*/ui/(display|ui|ui_small)\.cpp$")
+    list(FILTER SRCS EXCLUDE REGEX ".*/ui/(display|theme|ui|ui_small)\.cpp$")
     list(FILTER SRCS EXCLUDE REGEX ".*/ui/fonts/.*")
 endif()
 idf_component_register(
@@ -67,6 +67,9 @@ execute_process(
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET
 )
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../.git/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../.git/HEAD")
+endif()
 if(NOT AF_GIT_SHA)
     set(AF_GIT_SHA "unknown")
 endif()

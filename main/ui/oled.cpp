@@ -15,10 +15,14 @@
 #include "lvgl.h"
 
 #include "core/board.h"
+#include "core/crashlog.h"
 #include "core/identify.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "hw/i2c_bus.h"
+#include "hw/purifier.h"
+#include "net/price.h"
+#include "net/solar.h"
 #include "ui/display.h"
 #include "ui/ui.h"
 
@@ -128,10 +132,11 @@ static void identify_tick()
     }
 }
 
+static bool s_have_prev = false;
+
 static void flush()
 {
     static uint8_t s_prev_fb[sizeof(s_fb)];
-    static bool s_have_prev = false;
     uint8_t buf[1 + W];
     buf[0] = 0x40;  // control byte: data
     for (int page = 0; page < H / 8; page++) {
@@ -226,8 +231,17 @@ static void render()
     }
     if (s.status == SysStatus::Paused) {
         text(sm, 0, 0, "PAUSED", 1);
-        text(sm, 0, 12, "power price", 1);
-        text(sm, 0, 24, "above limit", 1);
+        if (purifier::want_off()) {
+            text(sm, 0, 12, "purifier off", 1);
+        } else if (price::want_pause()) {
+            text(sm, 0, 12, "power price", 1);
+            text(sm, 0, 24, "above limit", 1);
+        } else if (solar::want_pause()) {
+            text(sm, 0, 12, "waiting for", 1);
+            text(sm, 0, 24, "solar surplus", 1);
+        } else {
+            text(sm, 0, 12, "weekly schedule", 1);
+        }
         return;
     }
     if (s.status == SysStatus::SetupAP) {
@@ -262,7 +276,7 @@ static void render()
     case PAGE_POOL: {
         const char *host = "pool: offline";
         if (s.pool_connected) {
-            int pi = s.tmpl.valid && s.tmpl.pool < AF_MAX_POOLS ? s.tmpl.pool : 0;
+            int pi = s.tmpl.valid && s.tmpl.pool >= 0 && s.tmpl.pool < AF_MAX_POOLS ? s.tmpl.pool : 0;
             if (s.pools[pi].host[0]) host = s.pools[pi].host;
             else {
                 for (int i = 0; i < AF_MAX_POOLS; i++)
@@ -282,7 +296,7 @@ static void render()
         break;
     }
     case PAGE_NET: {
-        text(sm, 0, 0, "AxeForge", 1);
+        text(sm, 0, 0, crashlog::safe_mode() ? "SAFE MODE" : "AxeForge", 1);
         text(sm, 0, 8, s.ip[0] ? s.ip : "no network", 1);
         snprintf(a, sizeof(a), "%.16s", s.ssid);
         text(sm, 0, 16, a, 1);
@@ -294,6 +308,10 @@ static void render()
     }
     }
 }
+
+static volatile int64_t s_wake_ms = 0;
+static volatile int s_pending_rot = -1;
+static volatile int s_pending_bright = -1;
 
 // ------------------------------------------------------------------ task
 static void oled_task(void *)
@@ -337,11 +355,27 @@ static void oled_task(void *)
         vTaskDelay(pdMS_TO_TICKS(50));
         since_draw += 50;
         identify_tick();
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        if (s_pending_rot >= 0) {
+            s_flip = s_pending_rot != 0;
+            s_pending_rot = -1;
+            panel_orientation(s_flip);
+            s_have_prev = false;  // segment remap only takes effect on newly written GDDRAM pages
+            since_draw = 1000;
+        }
+        if (s_pending_bright >= 0) {
+            uint8_t pct = (uint8_t) s_pending_bright;
+            s_pending_bright = -1;
+            if (g_state.quiet && pct > settings::get().quiet_screen_pct) pct = settings::get().quiet_screen_pct;
+            s_asleep = (pct == 0);
+            last_input_ms = now_ms;
+            apply_level(pct);
+        }
+        if (s_wake_ms > last_input_ms) last_input_ms = s_wake_ms;
         if (g_state.quiet != last_quiet) {
             last_quiet = g_state.quiet;
             apply_level(oled_level(s_asleep ? settings::get().screen_dim_pct : settings::get().brightness));
         }
-        int64_t now_ms = esp_timer_get_time() / 1000;
         bool pressed = gpio_get_level(PIN_BOOT) == 0;
         if (pressed) {
             last_input_ms = now_ms;
@@ -431,19 +465,14 @@ int width() { return W; }
 int height() { return H; }
 void set_brightness(uint8_t pct)
 {
-    if (g_state.quiet && pct > settings::get().quiet_screen_pct) pct = settings::get().quiet_screen_pct;
-    s_on = (pct > 0);
-    s_asleep = !s_on;
-    if (s_ok) {
-        panel_power(s_on);
-        if (s_on) panel_contrast(pct);
-    }
+    s_wake_ms = esp_timer_get_time() / 1000;
+    s_pending_bright = pct;
 }
 void set_rotation(bool rotate_180)
 {
-    s_flip = rotate_180;
-    if (s_ok) panel_orientation(rotate_180);
+    s_pending_rot = rotate_180 ? 1 : 0;
 }
+bool is_asleep() { return s_asleep || !s_on; }
 lv_img_dsc_t *snapshot(int) { return nullptr; }  // no LCD to capture
 void free_snapshot(lv_img_dsc_t *) {}
 void rebuild_ui() {}  // the OLED is monochrome: no theme to apply

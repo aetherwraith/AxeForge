@@ -111,14 +111,19 @@ static char *recv_body(httpd_req_t *req, size_t max)
     if (req->content_len <= 0 || req->content_len >= max) return nullptr;
     char *b = (char *) malloc(req->content_len + 1);
     if (!b) return nullptr;
-    int got = 0;
+    int got = 0, timeouts = 0;
     while (got < req->content_len) {
         int n = httpd_req_recv(req, b + got, req->content_len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts <= 3) continue;
+            free(b);
+            return nullptr;
+        }
         if (n <= 0) {
             free(b);
             return nullptr;
         }
+        timeouts = 0;
         got += n;
     }
     b[got] = 0;
@@ -539,21 +544,25 @@ static esp_err_t history_get(httpd_req_t *req)
     if (!b) b = (char *) malloc(cap);
     if (!b) return httpd_resp_send_500(req);
     size_t n = 0;
+    const int head = g_state.history_head;
 #define HADD(...) buf_printf(b, cap, n, __VA_ARGS__)
     HADD("{\"step\":30,\"hashrate\":[");
     for (int i = 0; i < AF_HISTORY_LEN; i++) {
-        int k = (g_state.history_head + i) % AF_HISTORY_LEN;
-        HADD("%s%d", i ? "," : "", (int) g_state.history[k]);
+        int k = (head + i) % AF_HISTORY_LEN;
+        float v = g_state.history[k];
+        HADD("%s%d", i ? "," : "", isfinite(v) ? (int) v : 0);
     }
     HADD("],\"temp\":[");
     for (int i = 0; i < AF_HISTORY_LEN; i++) {
-        int k = (g_state.history_head + i) % AF_HISTORY_LEN;
-        HADD("%s%.1f", i ? "," : "", g_state.history_temp[k]);
+        int k = (head + i) % AF_HISTORY_LEN;
+        float v = g_state.history_temp[k];
+        HADD("%s%.1f", i ? "," : "", isfinite(v) ? v : 0.0f);
     }
     HADD("],\"power\":[");
     for (int i = 0; i < AF_HISTORY_LEN; i++) {
-        int k = (g_state.history_head + i) % AF_HISTORY_LEN;
-        HADD("%s%.1f", i ? "," : "", g_state.history_power[k]);
+        int k = (head + i) % AF_HISTORY_LEN;
+        float v = g_state.history_power[k];
+        HADD("%s%.1f", i ? "," : "", isfinite(v) ? v : 0.0f);
     }
     HADD("]}");
 #undef HADD
@@ -837,6 +846,20 @@ static esp_err_t settings_post(httpd_req_t *req)
 
     Settings &c = settings::get();
     bool reboot = false;
+    // Validate overclock unlock BEFORE mutating g_cfg so a 400 leaves state untouched
+    bool oc = get_bool(j, "overclock", c.overclock);
+    if (oc && !c.overclock) {
+        char conf[16] = "";
+        copy_str(j, "confirm", conf, sizeof(conf));
+        if (strcmp(conf, "OVERCLOCK") != 0 || !gates::available()) {
+            cJSON_Delete(j);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                       gates::available() ? "Type OVERCLOCK to unlock overclocking."
+                                                          : "No overclock headroom is known for this board.");
+        }
+        ESP_LOGW(TAG, "overclock unlocked (stock limits %u MHz / %u mV / %.0f W)", (unsigned) (gates::stock_max_freq()),
+                 (unsigned) gates::stock_max_mv(), gates::stock_max_power());
+    }
     // network / pool: applied after a reboot
     // fixed addresses: checked together, before anything is changed
     {
@@ -861,7 +884,8 @@ static esp_err_t settings_post(httpd_req_t *req)
     char old_ssid[sizeof(c.wifi_ssid)], old_pass[sizeof(c.wifi_pass)];
     strcpy(old_ssid, c.wifi_ssid);
     strcpy(old_pass, c.wifi_pass);
-    bool wifi_new = copy_str(j, "ssid", c.wifi_ssid, sizeof(c.wifi_ssid));
+    bool ssid_changed = copy_str(j, "ssid", c.wifi_ssid, sizeof(c.wifi_ssid));
+    bool wifi_new = ssid_changed;
     {
         // empty means automatic; DHCP only learns a new name at boot
         char old_host[sizeof(c.hostname)];
@@ -876,7 +900,10 @@ static esp_err_t settings_post(httpd_req_t *req)
         }
     }
     cJSON *wp = cJSON_GetObjectItem(j, "wpass");
-    if (cJSON_IsString(wp) && wp->valuestring[0]) wifi_new |= copy_str(j, "wpass", c.wifi_pass, sizeof(c.wifi_pass));
+    if (cJSON_IsString(wp)) {
+        if (wp->valuestring[0]) wifi_new |= copy_str(j, "wpass", c.wifi_pass, sizeof(c.wifi_pass));
+        else if (ssid_changed) c.wifi_pass[0] = 0;  // switching to an open SSID clears the old password
+    }
     if (wifi_new) {
         wifi::network_edited();  // still on the old network until the restart
         reboot = true;
@@ -891,30 +918,16 @@ static esp_err_t settings_post(httpd_req_t *req)
         }
     }
 
-    // tuning: picked up live by the tuner
+    // tuning: apply overclock flag BEFORE clamping freq/mv so both unlock and lock take effect immediately
+    bool oc_changed = oc != c.overclock;
+    c.overclock = oc;
+    if (oc_changed && !oc) ESP_LOGW(TAG, "overclock locked: back to the stock limits");
     c.autotune = get_bool(j, "atune", c.autotune);
     c.freq_mhz = board::clamp_freq(get_int(j, "freq", c.freq_mhz, 0, 2000));
     c.core_mv = board::clamp_mv(get_int(j, "mv", c.core_mv, 0, 2000));
     bool chip_workers = get_bool(j, "chipworkers", c.chip_workers);
     bool workers_changed = chip_workers != c.chip_workers;
     c.chip_workers = chip_workers;
-    // overclock: unlocking takes the typed confirmation; locking again never does
-    bool oc = get_bool(j, "overclock", c.overclock);
-    if (oc && !c.overclock) {
-        char conf[16] = "";
-        copy_str(j, "confirm", conf, sizeof(conf));
-        if (strcmp(conf, "OVERCLOCK") != 0 || !gates::available()) {
-            cJSON_Delete(j);
-            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                                       gates::available() ? "Type OVERCLOCK to unlock overclocking."
-                                                          : "No overclock headroom is known for this board.");
-        }
-        ESP_LOGW(TAG, "overclock unlocked (stock limits %u MHz / %u mV / %.0f W)", (unsigned) (gates::stock_max_freq()),
-                 (unsigned) gates::stock_max_mv(), gates::stock_max_power());
-    }
-    bool oc_changed = oc != c.overclock;
-    c.overclock = oc;
-    if (oc_changed && !oc) ESP_LOGW(TAG, "overclock locked: back to the stock limits");
     // a new goal (or cap, or per-chip setting) means a new search
     int goal = get_int(j, "tgoal", c.tune_goal, 0, 2);
     int cap = get_int(j, "pcap", c.power_cap_w, 0, 2000);
@@ -958,7 +971,7 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.brightness = (uint8_t) get_int(j, "bright", c.brightness, 5, 100);
     c.screen_off_min = (uint8_t) get_int(j, "scroff", c.screen_off_min, 0, 240);
     c.screen_dim_pct = (uint8_t) get_int(j, "scrdim", c.screen_dim_pct, 0, 50);
-    c.default_page = (uint8_t) get_int(j, "defpage", c.default_page, 0, 4);
+    c.default_page = (uint8_t) get_int(j, "defpage", c.default_page, 0, 10);
     c.page_rotate_s = (uint8_t) get_int(j, "rotate", c.page_rotate_s, 0, 255);
     bool rot = get_bool(j, "rot180", c.rotate_180);
     if (rot != c.rotate_180) display::set_rotation(rot);
@@ -1023,7 +1036,7 @@ static esp_err_t settings_post(httpd_req_t *req)
                  (*p >= 'A' && *p <= 'Z');
         if (ok) snprintf(c.tg_chat, sizeof(c.tg_chat), "%s", cv->valuestring);
     }
-    c.notify_events = (uint8_t) get_int(j, "notify", c.notify_events, 0, 0x7f);
+    c.notify_events = (uint8_t) get_int(j, "notify", c.notify_events, 0, 0xff);
     cJSON *at = cJSON_GetObjectItem(j, "apiToken");
     if (cJSON_IsString(at)) snprintf(c.api_token, sizeof(c.api_token), "%s", at->valuestring);
     cJSON *ep = cJSON_GetObjectItem(j, "eprice");
@@ -1365,7 +1378,8 @@ static esp_err_t support_get(httpd_req_t *req)
     send_part(req, "energy", energy::json());
     send_part(req, "log", nullptr);
     const size_t max = 12 * 1024;
-    char *text = (char *) malloc(max);
+    char *text = (char *) heap_caps_malloc(max, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!text) text = (char *) malloc(max);
     if (text) {
         logbuf::read(0, text, max);
         httpd_resp_send_chunk(req, text, HTTPD_RESP_USE_STRLEN);
@@ -1437,15 +1451,20 @@ static esp_err_t ota_post(httpd_req_t *req)
     char *buf = (char *) heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) buf = (char *) malloc(CHUNK);
     if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
-    int remaining = req->content_len;
+    int remaining = req->content_len, timeouts = 0;
     bool ok = true;
     while (remaining > 0) {
         int n = httpd_req_recv(req, buf, remaining < CHUNK ? remaining : CHUNK);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts <= 3) continue;
+            ok = false;
+            break;
+        }
         if (n <= 0 || !w.feed(buf, n)) {
             ok = false;
             break;
         }
+        timeouts = 0;
         remaining -= n;
     }
     free(buf);
@@ -1541,21 +1560,29 @@ static esp_err_t pools_test_post(httpd_req_t *req)
 
 static esp_err_t solar_test_post(httpd_req_t *req)
 {
-    char *body = recv_body(req, 512);
+    char *body = recv_body(req, 1024);
     cJSON *j = body ? json_parse(body) : nullptr;
     free(body);
     if (!j) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad json");
-    char url[128] = "", path[40] = "";
+    const Settings &sc = settings::get();
+    uint8_t type = (uint8_t) get_int(j, "solartype", sc.solar_type, 0, 7);
+    char host[64] = "", url[128] = "", path[64] = "", tok[224] = "";
+    copy_str(j, "solarhost", host, sizeof(host));
     copy_str(j, "solarurl", url, sizeof(url));
     copy_str(j, "solarpath", path, sizeof(path));
-    bool inv = get_bool(j, "solarinv", settings::get().solar_invert);
+    copy_str(j, "solartok", tok, sizeof(tok));
+    bool inv = get_bool(j, "solarinv", sc.solar_invert);
     cJSON_Delete(j);
-    if (!url[0]) snprintf(url, sizeof(url), "%s", settings::get().solar_url);
-    if (!path[0]) snprintf(path, sizeof(path), "%s", settings::get().solar_path);
+    if (!host[0]) snprintf(host, sizeof(host), "%s", sc.solar_host);
+    if (!url[0]) snprintf(url, sizeof(url), "%s", sc.solar_url);
+    if (!path[0]) snprintf(path, sizeof(path), "%s", sc.solar_path);
+    if (!tok[0]) snprintf(tok, sizeof(tok), "%s", sc.solar_token);
+    if (!type && url[0] && !valid_base_url(url))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Solar URL needs http:// or https:// and a host.");
     float w = 0;
     char err[64] = "", msg[128];
-    if (solar::test(url, path, inv, &w, err, sizeof(err)))
-        snprintf(msg, sizeof(msg), "Read %.0f W export.", w);
+    if (solar::test(type, host, url, path, tok, inv, &w, err, sizeof(err)))
+        snprintf(msg, sizeof(msg), "Read %.0f W.", w);
     else
         snprintf(msg, sizeof(msg), "%s", err);
     return httpd_resp_sendstr(req, msg);
@@ -1639,7 +1666,8 @@ static esp_err_t screen_get(httpd_req_t *req)
     put32(54, 0xF800);
     put32(58, 0x07E0);
     put32(62, 0x001F);
-    uint8_t *line = (uint8_t *) malloc(row * 8);
+    uint8_t *line = (uint8_t *) heap_caps_malloc(row * 8, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!line) line = (uint8_t *) malloc(row * 8);
     if (!line) {
         display::free_snapshot(img);
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "oom");
@@ -1779,13 +1807,19 @@ static esp_err_t swarm_ota_post(httpd_req_t *req)
     char *buf = (char *) heap_caps_malloc(req->content_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
     size_t got = 0;
+    int timeouts = 0;
     while (got < (size_t) req->content_len) {
         int n = httpd_req_recv(req, buf + got, (size_t) req->content_len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts <= 3) continue;
+            free(buf);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "upload timed out");
+        }
         if (n <= 0) {
             free(buf);
             return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "upload interrupted");
         }
+        timeouts = 0;
         got += (size_t) n;
     }
     if ((uint8_t) buf[0] != 0xE9) {
@@ -2093,12 +2127,20 @@ static esp_err_t api_guard(httpd_req_t *req)
     if (otp::enabled() && !ro_bearer && !via_setup_ap(req) && !uri_eq("/api/otp") &&
         (req->method != HTTP_GET ||
          uri_eq("/api/pools") ||
+         uri_eq("/api/poolstats") ||
+         uri_eq("/api/wifi/scan") ||
          uri_eq("/api/settings") ||
          uri_eq("/api/events") ||
          uri_eq("/api/support") ||
          strncmp(req->uri, "/api/logs", 9) == 0)) {
-        char tok[40];
+        char tok[40] = "";
         session_of(req, tok, sizeof(tok));
+        // EventSource cannot set custom headers: allow ?session=<tok> on /api/events
+        if (!tok[0] && uri_eq("/api/events")) {
+            char q[96];
+            if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK)
+                httpd_query_key_value(q, "session", tok, sizeof(tok));
+        }
         if (!otp::session_ok(tok)) {
             httpd_resp_set_status(req, "401 Unauthorized");
             httpd_resp_set_type(req, "application/json");
@@ -2165,7 +2207,7 @@ static void sse_task(void *)
         xSemaphoreGive(s_sse_lock);
         s_sse_task = nullptr;
         s_sse_started = false;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     while (true) {
@@ -2226,8 +2268,10 @@ static esp_err_t events_get(httpd_req_t *req)
     if (!s_sse_lock) s_sse_lock = xSemaphoreCreateMutex();
     if (!s_sse_started) {
         s_sse_started = true;
-        if (xTaskCreateWithCaps(sse_task, "sse", 4096, NULL, 2, &s_sse_task, MALLOC_CAP_SPIRAM) != pdPASS)
+        if (xTaskCreateWithCaps(sse_task, "sse", 4096, NULL, 2, &s_sse_task, MALLOC_CAP_SPIRAM) != pdPASS) {
             s_sse_started = false;
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sse task failed");
+        }
     }
     httpd_req_t *async = nullptr;
     if (httpd_req_async_handler_begin(req, &async) != ESP_OK)
@@ -2263,7 +2307,7 @@ void start()
     httpd_handle_t h = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 48;
+    cfg.max_uri_handlers = 64;
     cfg.recv_wait_timeout = 15;
     cfg.send_wait_timeout = 10;
     cfg.max_open_sockets = 8;
@@ -2328,7 +2372,8 @@ void start()
             u.user_ctx = (void *) u.handler;
             u.handler = api_guard;
         }
-        httpd_register_uri_handler(h, &u);
+        esp_err_t r = httpd_register_uri_handler(h, &u);
+        if (r != ESP_OK) ESP_LOGE(TAG, "failed to register %s: %s", u.uri, esp_err_to_name(r));
     }
     httpd_register_err_handler(h, HTTPD_404_NOT_FOUND, not_found);
 }

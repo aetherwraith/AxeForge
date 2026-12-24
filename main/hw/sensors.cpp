@@ -10,7 +10,7 @@
 
 static const char *TAG = "sensors";
 
-static float decode_diode_11bit(uint16_t word, float scale = 1.0f, float offset = 0.0f)
+[[maybe_unused]] static float decode_diode_11bit(uint16_t word, float scale = 1.0f, float offset = 0.0f)
 {
     int16_t raw = (int16_t) (word >> 5);
     if (raw & 0x400) raw |= (int16_t) 0xF800;

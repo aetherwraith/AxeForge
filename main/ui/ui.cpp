@@ -995,6 +995,7 @@ void build()
 
     // first boot without Wi-Fi: open on the setup QR
     s_qr_text[0] = 0;
+    for (int i = 0; i < 4; i++) s_wx_drawn_code[i] = -2;  // new icon containers after rebuild
     s_last_blocks = g_state.blocks_found;
     s_block_flash = 0;
     load_order();
@@ -1009,6 +1010,11 @@ void build()
 void on_button(int index)
 {
     s_last_input_ms = lv_tick_get();
+    if (x_cel) {
+        lv_obj_del(x_cel);
+        x_cel = nullptr;
+        return;
+    }
     show_page(s_page + (index == 0 ? 1 : -1));
 }
 
@@ -1043,7 +1049,7 @@ char current_kind()
 void on_long_press(int index)
 {
     if (index == 0) {
-        s_backlight = !s_backlight;
+        s_backlight = display::is_asleep();
         display::set_brightness(s_backlight ? settings::get().brightness : 0);
     } else {
         tuner::restart();

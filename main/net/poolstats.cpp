@@ -14,6 +14,7 @@
 #include "core/json_util.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "mining/payout.h"
 #include "net/http_util.h"
 #include "net/wifi.h"
 
@@ -35,6 +36,7 @@ static EXT_RAM_BSS_ATTR Row s_rows[AF_MAX_POOLS];
 static int s_n = 0;
 static uint32_t s_read_s = 0;
 static volatile bool s_busy = false;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 // "5.46T" (hashes per second, CKPool) or a plain number, as GH/s
 static double hashrate_ghs(cJSON *v)
@@ -86,7 +88,8 @@ static void ask(Row &r, const char *host, const char *addr)
         snprintf(r.link, sizeof(r.link), "%.127s", url);
         if (!(j = read(url, r))) return;
         r.ghs = hashrate_ghs(cJSON_GetObjectItem(j, "hashrate1hr"));
-        r.workers = (int) json_number(cJSON_GetObjectItem(j, "workers"));
+        float wf = json_number(cJSON_GetObjectItem(j, "workers"));
+        r.workers = !isnan(wf) && wf >= 0 ? (int) wf : -1;
         r.best = number(cJSON_GetObjectItem(j, "bestever"));
         if (isnan(r.best)) r.best = number(cJSON_GetObjectItem(j, "bestshare"));
     } else if (strstr(host, "public-pool.io")) {
@@ -105,28 +108,28 @@ static void ask(Row &r, const char *host, const char *addr)
 
 static void task(void *)
 {
+    Row tmp[AF_MAX_POOLS];
     int n = 0;
     const Settings &c = settings::get();
     for (int i = 0; i < AF_MAX_POOLS; i++) {
         if (!c.pools[i].enabled || !c.pools[i].url[0]) continue;
-        char user[96], host[64];
+        char user[96], host[64], addr[96];
         settings::pool_user(i, user, sizeof(user));
         snprintf(host, sizeof(host), "%s", c.pools[i].url);
-        user[strcspn(user, ".")] = 0;  // the address, without the worker
         Row r = {};
         r.pool = i;
         r.site = "";
         r.ghs = r.best = r.unpaid = r.next = NAN;
         r.workers = -1;
-        bool ok = strlen(user) >= 26;
-        for (const char *p = user; *p && ok; p++) ok = isalnum((unsigned char) *p);
-        if (ok) ask(r, host, user);
+        if (payout::user_address(user, addr, sizeof(addr))) ask(r, host, addr);
         else snprintf(r.error, sizeof(r.error), "The username isn't a Bitcoin address");
-        s_rows[n++] = r;
-        s_n = n;
+        tmp[n++] = r;
     }
+    portENTER_CRITICAL(&s_mux);
+    for (int i = 0; i < n; i++) s_rows[i] = tmp[i];
     s_n = n;
     s_read_s = g_state.uptime_s ? g_state.uptime_s : 1;
+    portEXIT_CRITICAL(&s_mux);
     s_busy = false;
     vTaskDeleteWithCaps(NULL);
 }
@@ -143,12 +146,20 @@ cJSON *json()
             ESP_LOGW(TAG, "no memory for the task");
         }
     }
+    Row copy[AF_MAX_POOLS];
+    int n = 0;
+    uint32_t read_s = 0;
+    portENTER_CRITICAL(&s_mux);
+    n = s_n;
+    read_s = s_read_s;
+    for (int i = 0; i < n; i++) copy[i] = s_rows[i];
+    portEXIT_CRITICAL(&s_mux);
     cJSON *r = cJSON_CreateObject();
     cJSON_AddBoolToObject(r, "loading", s_busy);
-    cJSON_AddNumberToObject(r, "age", s_read_s ? (double) (g_state.uptime_s - s_read_s) : -1.0);
+    cJSON_AddNumberToObject(r, "age", read_s ? (double) (g_state.uptime_s - read_s) : -1.0);
     cJSON *a = cJSON_AddArrayToObject(r, "pools");
-    for (int i = 0; i < s_n; i++) {
-        const Row &w = s_rows[i];
+    for (int i = 0; i < n; i++) {
+        const Row &w = copy[i];
         cJSON *o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "pool", w.pool);
         cJSON_AddStringToObject(o, "site", w.site);

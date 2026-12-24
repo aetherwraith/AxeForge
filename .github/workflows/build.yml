@@ -42,6 +42,7 @@ jobs:
         run: python3 scripts/check_flasher.py
 
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

@@ -550,6 +550,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 
 <!-- ============================== NETWORK -->
 <section id="network"><form data-f><div class="card"><h3>Wi-Fi</h3>
+<p class="note" id="wtrialban" style="display:none;color:var(--orange);margin-top:0">Wi-Fi trial active: if the new network does not connect within 2 minutes of boot, the miner automatically reverts to the previous Wi-Fi.</p>
 <label title="The Wi-Fi network to join. 2.4 GHz only; the miner joins the strongest radio carrying this name.">Network name (SSID)</label><input name="ssid" id="ssidin">
 <div class="btns" style="margin-top:8px"><button type="button" class="btn alt sm" onclick="scanWifi()">Scan for networks</button><span class="meta" id="wscan"></span></div>
 <div class="wl" id="wlist"></div>
@@ -575,7 +576,7 @@ hashrate as one chip per pool — or uses them as failover.</div>
 <section id="system">
 <div class="card mb"><h3>Live logs <span class="btns" style="margin:0"><input id="logf" placeholder="filter…" style="width:160px;padding:6px 10px">
  <button class="btn alt sm" id="logpause" onclick="logPaused=!logPaused;this.textContent=logPaused?'Resume':'Pause'">Pause</button>
- <button class="btn alt sm" onclick="logLines=[];renderLog()">Clear</button><a class="btn alt sm" href="/api/support" download="axeforge-support.txt" title="One text file with the firmware, settings (no passwords or tokens), history, chip health and this log, for a bug report. Your Wi-Fi name and IP are in it.">Support file</a><button class="btn alt sm" type="button" onclick="supSend(this)" title="Uploads the support file to the AxeForge site and gives you a short code for your bug report.">Send to AxeForge</button></span></h3>
+ <button class="btn alt sm" onclick="logLines=[];renderLog()">Clear</button><button class="btn alt sm" type="button" onclick="supDown()" title="One text file with the firmware, settings (no passwords or tokens), history, chip health and this log, for a bug report. Your Wi-Fi name and IP are in it.">Support file</button><button class="btn alt sm" type="button" onclick="supSend(this)" title="Uploads the support file to the AxeForge site and gives you a short code for your bug report.">Send to AxeForge</button></span></h3>
  <div class="console" id="console"></div></div>
 <div class="card mb"><h3>History <span class="btns" style="margin:0"><button class="btn alt sm" type="button" onclick="clearInc()">Clear</button></span></h3>
 <p class="note" style="margin-top:0">Kept over restarts: how each boot came about (power cut, brownout, crash), faults and power cuts, watchdog restarts, pool drops and price pauses. The newest 24.</p>
@@ -650,15 +651,16 @@ hashrate as one chip per pool — or uses them as failover.</div>
 let SESS='';try{SESS=localStorage.getItem('af-sess')||''}catch(e){}
 function setSess(t){SESS=t||'';try{t?localStorage.setItem('af-sess',t):localStorage.removeItem('af-sess')}catch(e){}}
 const rawFetch=window.fetch;
+const isLocal=u=>typeof u==='string'&&(u.startsWith('/')||u.startsWith(location.origin+'/'));
 const hdrs=o=>{const h=Object.assign({'X-AxeForge':'1'},o.headers||{});if(SESS)h['X-AxeForge-Session']=SESS;return Object.assign({},o,{headers:h})};
-window.fetch=async(u,o={})=>{let r=await rawFetch(u,hdrs(o));
+window.fetch=async(u,o={})=>{if(!isLocal(u))return rawFetch(u,o);let r=await rawFetch(u,hdrs(o));
  if(r.status==401&&u!='/api/otp'&&await askLogin())r=await rawFetch(u,hdrs(o));return r};
 let loginWait=null;
 function askLogin(){if(loginWait)return loginWait;const m=$('login'),c=$('logincode');c.value='';$('loginerr').textContent='';m.classList.add('on');setTimeout(()=>c.focus(),50);
  loginWait=new Promise(res=>{const done=v=>{m.classList.remove('on');loginWait=null;res(v)};
   $('loginno').onclick=()=>done(false);
   const go=async()=>{const r=await rawFetch('/api/otp',hdrs({method:'POST',body:JSON.stringify({action:'login',code:c.value.trim()})}));const j=await r.json().catch(()=>({}));
-   if(j.token){setSess(j.token);done(true)}else $('loginerr').textContent=j.error||'Login failed'};
+   if(j.token){setSess(j.token);startSse();done(true)}else $('loginerr').textContent=j.error||'Login failed'};
   $('loginok').onclick=go;c.onkeydown=e=>{if(e.key=='Enter')go()}});return loginWait}
 const $=id=>document.getElementById(id);
 const titles={dash:'Dashboard',swarm:'Swarm',pools:'Pools',tuning:'Tuning',display:'Display',clock:'Clock & data',network:'Network',system:'System'};
@@ -768,7 +770,7 @@ function navRail(){const r=document.documentElement.dataset.nav!='rail';document
 if(document.documentElement.dataset.nav=='rail')$('navtog').title='Expand menu';
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3500)}
 async function loadInc(){try{const a=await(await fetch('/api/incidents')).json();const el=$('inc');
- if(!a.length){el.innerHTML='<div>--</div><div>Nothing recorded yet</div>';return}
+ if(!a.length){$('incline').innerHTML='';el.innerHTML='<div>--</div><div>Nothing recorded yet</div>';return}
  incLine(a);el.innerHTML=a.map(e=>`<div>${e.t?new Date(e.t*1000).toLocaleString([],{dateStyle:'short',timeStyle:'short'}):'boot + '+dur(e.up)}</div><div><span class="tag">${esc(e.kind)}</span> ${esc(e.text)}</div>`).join('')}catch(e){}}
 async function clearInc(){if(!confirm('Clear the history?'))return;await act('/api/incidents/clear');loadInc()}
 /* ---------------- solar, heater, MQTT, supply graph, chip health, swarm control */
@@ -966,11 +968,11 @@ async function swBulkRel(){if(!confirm('Trigger GitHub release update on all onl
 function swBulkOta(){const f=$('swotabin').files[0];if(!f)return toast('Choose a .bin file first');
  if(!confirm('Push '+f.name+' to all online AxeForge peers?'))return;
  const x=new XMLHttpRequest(),pb=$('swotaprog');pb.style.display='block';x.upload.onprogress=e=>pb.firstChild.style.width=(100*e.loaded/e.total)+'%';
- x.onload=()=>{toast(x.responseText);loadSwarm()};x.onerror=()=>toast('Upload failed');
+ x.onload=()=>{if(x.status==401){toast('Log in first, then push again');askLogin()}else{toast(x.responseText);loadSwarm()}};x.onerror=()=>toast('Upload failed');
  x.open('POST','/api/swarm/ota');x.setRequestHeader('X-AxeForge','1');if(SESS)x.setRequestHeader('X-AxeForge-Session',SESS);x.send(f)}
 setInterval(()=>{if(cur=='swarm'&&!document.hidden)loadSwarm()},5000);
 function applyThemeCfg(){const h=new Date().getHours();setTheme(cfg.autoTheme?(h>=7&&h<19?1:(cfg.theme==1?0:cfg.theme)):cfg.theme)}
-async function loadCfg(){cfg=await (await fetch('/api/settings')).json();applyThemeCfg();
+async function loadCfg(){const res=await fetch('/api/settings');if(!res.ok)return;const d=await res.json().catch(()=>null);if(!d||!d.limits)return;cfg=d;applyThemeCfg();
  // the board's limits go on the sliders first: a range input can't hold a value
  // outside its min/max, and saving the form would send the clamped one (#89)
  const L=cfg.limits,fr=document.querySelector('[name=freq]'),mv=document.querySelector('[name=mv]');
@@ -988,8 +990,8 @@ document.querySelectorAll('form[data-f]').forEach(f=>f.onsubmit=e=>{e.preventDef
  f.querySelectorAll('[name]').forEach(el=>{d[el.name]=el.type=='checkbox'?el.checked:(el.type=='range'||el.type=='number'||el.tagName=='SELECT')?Number(el.value):el.value});
  act('/api/settings',JSON.stringify(d)).then(loadCfg)});
 async function testSolar(){const f=document.querySelector('#tuning form');$('solartest').textContent='testing...';
- const r=await fetch('/api/solar/test',{method:'POST',headers:{'X-AxeForge':'1','Content-Type':'application/json',...(SESS?{'X-AxeForge-Session':SESS}:{})},
-  body:JSON.stringify({solarurl:f.solarurl.value.trim(),solarpath:f.solarpath.value.trim(),solarinv:f.solarinv.checked})});
+ const r=await fetch('/api/solar/test',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({solartype:+$('solartype').value,solarhost:f.solarhost.value.trim(),solarurl:f.solarurl.value.trim(),solarpath:f.solarpath.value.trim(),solartok:f.solartok.value.trim(),solarinv:f.solarinv.checked})});
  $('solartest').textContent=await r.text()}
 
 /* ---------------- tuning goal & electricity price */
@@ -1006,7 +1008,7 @@ function priceLive(p){if(!p)return;const st=$('pricest');
  $('pbars').innerHTML=sl.map(x=>x===null?'<i style="height:0"></i>':`<i class="${x>p.max?'hi':''}" style="height:${Math.max(2,100*(x-lo)/(hi-lo))}%" title="${x} ct/kWh"></i>`).join('')}
 
 /* ---------------- backup */
-const NOBACKUP=['solarurlSet','solartokSet','ipwifi','ipeth','ipmask','ipgw','ipdns','mqttpassSet','mqtturi','mqttuser','ssid','hostname','wpass','limits','overclock','discordSet','tgSet','tgchat','hasBap','hasEth','vrSupported','chipClock','jobmsDefault','priceurlSet'];
+const NOBACKUP=['solarurlSet','solartokSet','apiTokenSet','sproxyClients','sproxyShares','ipwifi','ipeth','ipmask','ipgw','ipdns','mqttpassSet','mqtturi','mqttuser','ssid','hostname','wpass','limits','overclock','discordSet','tgSet','tgchat','hasBap','hasEth','vrSupported','chipClock','jobmsDefault','priceurlSet'];
 async function backup(){const [s,p]=await Promise.all([fetch('/api/settings').then(r=>r.json()),fetch('/api/pools').then(r=>r.json())]);
  NOBACKUP.forEach(k=>delete s[k]);
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({axeforge:S.version,board:S.board,settings:s,pools:p},null,1)],{type:'application/json'}));
@@ -1312,8 +1314,9 @@ function upload(f){if(!f)return;if(!confirm(`Install ${f.name} (${(f.size/1024|0
  x.onerror=()=>toast('Upload failed');x.open('POST','/api/ota');x.setRequestHeader('X-AxeForge','1');if(SESS)x.setRequestHeader('X-AxeForge-Session',SESS);
  x.onload=()=>{if(x.status==401){toast('Log in first, then upload again');askLogin()}else toast(x.responseText)};x.send(f)}
 
-let sseOk=false;
-function startSse(){if(!window.EventSource)return;const es=new EventSource('/api/events');
+let sseOk=false,sseEs=null;
+function startSse(){if(!window.EventSource)return;if(sseEs)sseEs.close();
+ const es=new EventSource('/api/events'+(SESS?'?session='+encodeURIComponent(SESS):''));sseEs=es;
  es.onopen=()=>{sseOk=true};es.onerror=()=>{sseOk=false};
  es.addEventListener('status',e=>{try{const d=JSON.parse(e.data),x=hr(d.hashrate),L=cfg.limits||{};
   $('hrv').textContent=x[0];$('hru').textContent=x[1];$('kup').textContent=dur(d.uptime);
@@ -1443,7 +1446,8 @@ function extraLive(S){const b=S.boost||0,bs=$('boostst');bs.textContent=b?dur(b+
  if(has){$('crashkv').innerHTML=[['When',c.t?new Date(c.t*1000).toLocaleString():'clock not set'],['After',c.up+' s of running'],['Task',c.task],['Reason',c.reason],['Address',c.pc],['Call stack',c.backtrace],['Free internal memory',(c.freeInternal/1024).toFixed(1)+' kB'],['Firmware',c.version]].map(x=>`<div>${x[0]}</div><div style="overflow-wrap:anywhere">${esc(x[1])}</div>`).join('');
   let ack=null;try{ack=localStorage.getItem('af-crash')}catch(e){}
   const now=/panic|wdt/.test(S.resetReason||'');$('crashban').style.display=now&&ack!==crashKey(c)?'flex':'none';$('crashtxt').textContent=`The miner restarted after a crash (${c.task}, ${c.up} s after start).`}
- const w=S.wifiFixed,e=S.eth?.fixed;$('ipst').textContent=w||e?'fixed'+(w&&e?'':w?' on Wi-Fi':' on Ethernet'):cfg.ipwifi||cfg.ipeth?'DHCP, the fixed one failed':'DHCP';$('ipethrow').style.display=S.eth?.present?'':'none'}
+ const w=S.wifiFixed,e=S.eth?.fixed;$('ipst').textContent=w||e?'fixed'+(w&&e?'':w?' on Wi-Fi':' on Ethernet'):cfg.ipwifi||cfg.ipeth?'DHCP, the fixed one failed':'DHCP';$('ipethrow').style.display=S.eth?.present?'':'none';
+ if($('wtrialban'))$('wtrialban').style.display=S.wifiTrial?'block':'none'}
 const INCC={boot:'var(--cyan)',fault:'var(--red)',update:'var(--green)',block:'var(--mag)',watchdog:'var(--orange)',pool:'var(--violet)',pause:'var(--dim)'};
 function incLine(a){const el=$('incline'),e=a.filter(x=>x.t);if(e.length<2){el.innerHTML='';return}
  const now=Date.now()/1000,from=Math.min(...e.map(x=>x.t)),span=Math.max(3600,now-from),x=t=>8+(t-from)/span*584,kinds=[...new Set(e.map(x=>x.kind))];
@@ -1465,9 +1469,12 @@ async function loadPoolStats(){let r;try{r=await(await fetch('/api/poolstats')).
 function swLead(M){const a=M.filter(m=>m.best>0).sort((x,y)=>y.best-x.best);
  $('swlead').innerHTML=a.length?'<tr><th>#</th><th>Miner</th><th class="r">Best share</th><th class="r">Hashrate</th><th class="r">J/TH</th></tr>'+a.map((m,i)=>{const h=hr(m.hashrate);return `<tr><td>${i+1}</td><td>${m.self?'<b>This miner</b>':esc(m.name||m.ip)}<div class="sub">${esc(m.model||'')}</div></td><td class="r"><b>${sfx(m.best)}</b></td><td class="r">${m.online&&m.hashrate<1e5?h[0]+' '+h[1]:'--'}</td><td class="r">${m.online&&m.hashrate>1&&m.hashrate<1e5&&m.power?(m.power/(m.hashrate/1000)).toFixed(1):'--'}</td></tr>`}).join(''):'<tr><td class="meta">No shares yet.</td></tr>'}
 function swRoll(){if(confirm('Update the other AxeForge miners one after the other? Each takes about 5 minutes. If one doesn\'t come back mining, the rest stay as they are.'))swAct('rollout')}
+async function supDown(){try{const r=await fetch('/api/support');if(!r.ok)return toast('Could not download support file');
+ const t=await r.text(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain'}));
+ a.download='axeforge-support.txt';a.click();URL.revokeObjectURL(a.href)}catch(e){toast('Could not download support file')}}
 async function supSend(b){if(!confirm('Send the support file to the AxeForge site?\n\nIt holds this miner\'s status, settings, history and log, with your Wi-Fi name, IP address, city and payout address. No passwords or tokens. Only the AxeForge developer can open it, and it is deleted after 30 days.'))return;
  b.disabled=true;b.textContent='Sending…';try{const t=await(await fetch('/api/support')).text();
-  const f=new FormData();f.append('file',new Blob([t],{type:'text/plain'}),'axeforge-support.txt');const r=await fetch(SITE+'/api/repos/'+SITE_REPO+'/support',{method:'POST',body:f}),j=await r.json();
+  const f=new FormData();f.append('file',new Blob([t],{type:'text/plain'}),'axeforge-support.txt');const r=await rawFetch(SITE+'/api/repos/'+SITE_REPO+'/support',{method:'POST',body:f}),j=await r.json();
   if(!r.ok||!j.code)throw new Error(j.message||'HTTP '+r.status);prompt('Sent. Put this code in your bug report:',j.code)}catch(e){alert('It couldn\'t be sent ('+e.message+'). Download the support file and attach it instead.')}
  b.disabled=false;b.textContent='Send to AxeForge'}
 </script>

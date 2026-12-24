@@ -38,7 +38,7 @@ static void clear()
     nvs_close(h);
 }
 
-static void roll_back(const char *why)
+static void roll_back(const char *why, bool early = false)
 {
     const esp_partition_t *prev = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, s_prev);
     esp_app_desc_t d;
@@ -49,11 +49,11 @@ static void roll_back(const char *why)
     }
     ESP_LOGE(TAG, "%s: going back to %s %s in '%s'", why, d.project_name, d.version, prev->label);
     if (esp_ota_set_boot_partition(prev) != ESP_OK) return;
-    notify::post(NOTIFY_FAULT, "update rolled back to %s (%s)", d.version, why);
+    if (!early) notify::post(NOTIFY_FAULT, "update rolled back to %s (%s)", d.version, why);
     incidents::add(incidents::Update, "Update rolled back to %s: %s", d.version, why);
     incidents::save_now();
     if (board::is_powered()) board::shutdown();
-    vTaskDelay(pdMS_TO_TICKS(4000));  // give the message a moment to go out
+    if (!early) vTaskDelay(pdMS_TO_TICKS(4000));  // give the message a moment to go out
     esp_restart();
 }
 
@@ -85,7 +85,7 @@ void boot(esp_reset_reason_t rr)
     tries++;
     ESP_LOGW(TAG, "new firmware crashed at start-up (%u of %d)", tries, CRASH_LIMIT);
     if (tries >= CRASH_LIMIT) {
-        roll_back("crashed at start-up twice");
+        roll_back("crashed at start-up twice", true);
         return;
     }
     if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {

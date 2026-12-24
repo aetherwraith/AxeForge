@@ -655,8 +655,9 @@ paths:
         '401': {$ref: '#/components/responses/LoginNeeded'}
   /api/pools:
     get:
-      summary: Pool list and mode
-      security: []
+      summary: Pool list and mode (requires session when two-factor login is on)
+      security:
+        - session: []
       responses:
         '200':
           description: Up to 4 pools
@@ -688,8 +689,9 @@ paths:
         '401': {$ref: '#/components/responses/LoginNeeded'}
   /api/wifi/scan:
     get:
-      summary: Wi-Fi networks in range, strongest first (takes 2-3 s)
-      security: []
+      summary: Wi-Fi networks in range, strongest first (takes 2-3 s; requires session when two-factor login is on)
+      security:
+        - session: []
       responses:
         '200':
           description: List
@@ -790,6 +792,8 @@ paths:
     get:
       summary: Prometheus text format (hashrate, power, temperatures, fans, chips, pools)
       security: []
+      parameters:
+        - {name: swarm, in: query, schema: {type: integer}, description: 'set to 1 to append per-peer Swarm metrics'}
       responses:
         '200':
           description: Metrics
@@ -816,8 +820,9 @@ paths:
   /api/poolstats:
     get:
       summary: What the pools' public pages say about the address in the username (OCEAN, CKPool, Public Pool)
-      description: Starts a read when the last one is older than 10 minutes; ask again while loading is true.
-      security: []
+      description: Starts a read when the last one is older than 10 minutes; ask again while loading is true. Requires session when two-factor login is on.
+      security:
+        - session: []
       responses:
         '200':
           description: One entry per enabled pool; figures a pool doesn't give are left out
@@ -887,8 +892,9 @@ paths:
         '200': {$ref: '#/components/responses/Text'}
   /api/support:
     get:
-      summary: 'A text file for bug reports: firmware, board, status, settings (no secrets), pools without user names or passwords, history, chip health, energy and the recent log'
-      security: []
+      summary: 'A text file for bug reports: firmware, board, status, settings (no secrets), pools without user names or passwords, history, chip health, energy and the recent log (requires session when two-factor login is on)'
+      security:
+        - session: []
       responses:
         '200':
           description: axeforge-support.txt
@@ -944,12 +950,13 @@ paths:
         '400': {description: Wrong board or not an app image}
   /api/logs:
     get:
-      summary: Log lines since a position
-      security: []
+      summary: Log lines since a position (requires session or read-only Bearer token when two-factor login is on)
+      security:
+        - session: []
       parameters:
         - {name: since, in: query, schema: {type: integer}, description: '`next` from the previous call, 0 for everything kept'}
       responses:
-        '200': {description: '{"next": n, "text": "..."}', content: {application/json: {schema: {type: object}}}}
+        '200': {description: '{"next": n, "ms": uptime_ms, "text": "..."}', content: {application/json: {schema: {type: object}}}}
   /api/screen.bmp:
     get:
       summary: The screen as it is now (16-bit BMP; LCD boards only)
@@ -973,8 +980,9 @@ paths:
         '200': {$ref: '#/components/responses/Text'}
   /api/events:
     get:
-      summary: Server-Sent Events stream for live telemetry and logs
-      security: []
+      summary: Server-Sent Events stream for live telemetry and logs (accepts ?session=<token> when two-factor login is on)
+      security:
+        - session: []
       responses:
         '200':
           description: Event stream (text/event-stream)

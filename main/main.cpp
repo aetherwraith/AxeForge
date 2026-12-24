@@ -64,7 +64,7 @@ MinerState g_state;
 // times running, hand the board back to it instead of looping until someone finds
 // a USB cable. After a full install the factory slot is AxeForge itself, and
 // there is nothing to fall back to.
-#define BOOT_FAIL_LIMIT 3
+#define BOOT_FAIL_LIMIT 4
 #define BOOT_HEALTHY_S 120
 
 static void fall_back_to_stock(const char *why)
@@ -105,16 +105,22 @@ static void boot_guard(esp_reset_reason_t rr)
     fails = crash ? fails + 1 : 0;
     if (fails >= BOOT_FAIL_LIMIT) {
         set_boot_fails(0);
-        fall_back_to_stock("crashed during startup 3 times in a row");
+        fall_back_to_stock("crashed during startup 4 times in a row");
     }
     set_boot_fails(fails);
     if (fails) ESP_LOGW(TAG, "crash restart %u of %d before falling back to stock", fails, BOOT_FAIL_LIMIT);
 
+    static esp_timer_handle_t s_boot_timer = nullptr;
     esp_timer_create_args_t ta = {};
-    ta.callback = [](void *) { set_boot_fails(0); };
+    ta.callback = [](void *) {
+        set_boot_fails(0);
+        if (s_boot_timer) {
+            esp_timer_delete(s_boot_timer);
+            s_boot_timer = nullptr;
+        }
+    };
     ta.name = "bootok";
-    esp_timer_handle_t t;
-    if (esp_timer_create(&ta, &t) == ESP_OK) esp_timer_start_once(t, BOOT_HEALTHY_S * 1000000LL);
+    if (esp_timer_create(&ta, &s_boot_timer) == ESP_OK) esp_timer_start_once(s_boot_timer, BOOT_HEALTHY_S * 1000000LL);
 }
 #endif
 
@@ -149,7 +155,6 @@ extern "C" void app_main(void)
 #if AF_HEX_FAMILY || AF_BITAXE_FAMILY
     // This NVS also holds AxeOS's settings and the board identity: never erase it.
     if (err != ESP_OK) fall_back_to_stock("settings storage unreadable");
-    boot_guard(rr);
 #elif AF_KEEP_STOCK_NVS
     // shares NVS with the stock firmware's settings: never erase it
     if (err != ESP_OK) ESP_LOGE(TAG, "NVS init failed (%s), running on defaults", esp_err_to_name(err));
@@ -184,6 +189,9 @@ extern "C" void app_main(void)
     incidents::load(g_state.reset_reason, rr == ESP_RST_SW ? web::previous_restart() : "");
     Settings &cfg = settings::get();
     ota_guard::boot(rr);  // before the stock fallback: a bad update goes back to the last AxeForge
+#if AF_HEX_FAMILY || AF_BITAXE_FAMILY
+    boot_guard(rr);       // after ota_guard and crashlog so OTA rollback and safe mode run first
+#endif
     stats::load();
     dust::load();
     health::load();
@@ -216,6 +224,7 @@ extern "C" void app_main(void)
     swarm::start();
     netping::start();
     web::start();
+    weather::start_sntp();  // always sync time (even in safe mode) for 2FA/OTP, HTTPS updates and V1-TLS
     if (!safe) {
         weather::start();
         mempool::start();

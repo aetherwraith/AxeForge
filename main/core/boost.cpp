@@ -17,6 +17,10 @@ void start(int hours)
 }
 
 bool active() { return s_until > g_state.uptime_s; }
-uint32_t remaining_s() { return active() ? s_until - g_state.uptime_s : 0; }
+uint32_t remaining_s()
+{
+    uint32_t u = s_until, now = g_state.uptime_s;
+    return u > now ? u - now : 0;
+}
 
 }

@@ -8,6 +8,7 @@ built into its firmware (main/net/release_key.h).
 
   python scripts/sign_release.py --new-key            make a key pair (once)
   python scripts/sign_release.py build_*/axeforge*.bin  sign files
+  python scripts/sign_release.py --verify file.bin    verify file.bin against file.bin.sig
   python scripts/sign_release.py --pubkey              print the public key
 
 The private key lives in ~/.axeforge/release-signing-key.pem, outside the repo.
@@ -40,6 +41,7 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--new-key", action="store_true", help="make a new key pair (refuses to overwrite one)")
     ap.add_argument("--pubkey", action="store_true", help="print the public key as PEM")
+    ap.add_argument("--verify", action="store_true", help="verify <file> against <file>.sig using the key's public key")
     a = ap.parse_args()
 
     if a.new_key:
@@ -47,9 +49,12 @@ def main():
             sys.exit(f"{KEY} already exists; not overwriting it")
         KEY.parent.mkdir(parents=True, exist_ok=True)
         key = ec.generate_private_key(ec.SECP256R1())
-        KEY.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                          serialization.NoEncryption()))
-        print(f"new key: {KEY}\nback it up somewhere safe. Public key:\n{pubkey_pem(key)}")
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption())
+        fd = os.open(KEY, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as fp:
+            fp.write(pem)
+        print(f"new key: {KEY} (0600)\nback it up somewhere safe. Public key:\n{pubkey_pem(key)}")
         return
     if a.pubkey:
         print(pubkey_pem(load_key()), end="")
@@ -57,6 +62,15 @@ def main():
     if not a.files:
         ap.error("no files to sign")
     key = load_key()
+    if a.verify:
+        pub = key.public_key()
+        for f in a.files:
+            sig_path = Path(f + ".sig")
+            if not sig_path.exists():
+                sys.exit(f"missing signature: {sig_path}")
+            pub.verify(sig_path.read_bytes(), Path(f).read_bytes(), ec.ECDSA(hashes.SHA256()))
+            print(f"verified {f}")
+        return
     for f in a.files:
         data = Path(f).read_bytes()
         sig = key.sign(data, ec.ECDSA(hashes.SHA256()))

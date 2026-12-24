@@ -16,6 +16,7 @@ bool want_pause();    // low surplus and the low setting is "off"
 float export_w();     // latest grid export in W (NAN if unavailable)
 // {"on","export","available","full","state","age","error"} for the web UI
 cJSON *json();
-// One-shot test fetch for /api/solar/test; returns HTTP-ready status string.
-bool test(const char *url, const char *path, bool invert, float *out_w, char *err, size_t err_len);
+// One-shot test fetch for /api/solar/test; supports all solar_type modes (0..7).
+bool test(uint8_t type, const char *host, const char *url, const char *path, const char *token, bool invert,
+          float *out_w, char *err, size_t err_len);
 }
