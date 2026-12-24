@@ -25,7 +25,7 @@ AxeForge runs on 24 boards: the NerdQAxe family and most Bitaxes, plus a few oth
 - **Watchdogs** that restart the chips if they go quiet (the AxeOS "flatline") and reconnect a pool that stops answering.
 - **Hard safety limits** compiled in: power, temperature, fan stall and lost-voltage cut-offs that the web UI can't switch off.
 - **Screens**: every page on the stock T-Display-S3 and on a 3.5" panel, two pages you lay out yourself, and four themes, one of them the DTV Electronics look.
-- **Updates and rollback**: one click (or automatic) updates from GitHub, and a new version that doesn't mine is rolled back by itself.
+- **Updates and rollback**: one click (or automatic) updates from the AxeForge site or GitHub, and a new version that doesn't mine is rolled back by itself.
 - **Quiet hours** for a miner in the bedroom: a lower clock, capped fans and a dimmed screen at night, with the tune kept for the morning.
 - **Daily report** on Discord or Telegram: hashrate, shares, best share, energy and cost for the day in one message.
 - **Solar surplus and heater mode**: mine on the power you'd otherwise export, or run hard only when the room needs heat.
@@ -135,14 +135,19 @@ Every board below has been run by owners, apart from the ones marked otherwise. 
 - **Best shares and 24-hour charts:** the 10 best shares (difficulty, time, pool, chip), kept across reboots, and hashrate, chip temperature and power for the last 24 hours, one point per 5 minutes.
 - **Notifications:** Discord (webhook) and Telegram (bot) messages for a found block, a new best share, faults and power cuts, no pool for 5 minutes, and the miner starting. Pick which ones under *System → Notifications*.
 - **Watchdogs:** if the chips keep drawing power but nothing comes back from them (no results for 2-10 minutes, or a hashrate stuck on one value for 3), the chips are restarted at the same clock; three times in an hour counts as a fault. A pool that leaves shares unanswered for 5 minutes, or sends no new V1 work for 10, is reconnected. *System* shows what they did since boot.
-- **Self-update:** the miner checks for a new release every 6 hours, on the AxeForge site first and GitHub second (or an address you set). *Update now* installs it, or with auto-update on it installs by itself (not while a fault or an update is pending). Releases are signed: the miner checks `<file>.sig` against the AxeForge key before it switches over and refuses an unsigned or changed file.
+- **Self-update:** the miner checks for a new release every 6 hours, on the AxeForge site and then GitHub, or only on the one you pick under *System → Firmware update* (your own address works too). *Update now* installs it, or with auto-update on it installs by itself (not while a fault or an update is pending). Releases are signed: the miner checks `<file>.sig` against the AxeForge key before it switches over and refuses an unsigned or changed file.
 - **Smart plug, weekly schedule, fan curve:** a Shelly or Tasmota plug gives the real power at the wall; the week can be planned hour by hour (normal, eco, off); a fan header can follow a curve of up to 4 points.
 - **Voltage floors and weak chips:** a clock where the chips stopped never runs below that voltage plus 25 mV again; a chip that stops twice in a week is reported.
 - **Smarter failover and Swarm copy:** a pool that rejects too much or answers too slowly is skipped for 30 minutes; Swarm copies groups of settings to the other AxeForge miners.
 - **Support file:** one download with everything a bug report needs, without passwords.
+- **Boost:** full power for 1, 2 or 4 hours over quiet hours, the schedule, solar, heater mode and the price, from *Tuning* or for the whole Swarm.
+- **Solar by device:** pick an APsystems EZ1, OpenDTU, AhoyDTU, Shelly EM / 3EM / Pro 3EM, Fronius or a Home Assistant sensor and type its address; any other source works by URL.
+- **Crash report and safe mode:** a crash is recorded with its task and call stack and shown under *System*, no USB cable needed. Three crashes in a row at start-up start the miner without Ethernet and the extras, so you can reach and update it.
+- **Safer network changes:** a new Wi-Fi network that doesn't connect within 2 minutes is dropped for the old one. Wi-Fi and Ethernet can have fixed addresses, with DHCP as the way back when they don't work.
+- **Grafana:** a ready dashboard for `/api/metrics` in [`docs/grafana`](docs/grafana).
 - **Self-test:** *System → Self-test* checks sensors, regulator, chips and fans, then measures hashrate, hardware errors and power for a minute while mining.
 - **Two-factor login:** optional. With it on, every change (settings, pools, firmware upload) needs a 6-digit code from an authenticator app; a login lasts 12 hours or until a reboot. If you lose the app, reflash with *Erase*.
-- **Setup without typing:** *Network* lists the Wi-Fi networks in range. While the setup network is open, the miner can also be set up over Bluetooth with Espressif's free "ESP BLE Provisioning" app (it shows up as `PROV_AXEFORGE_XXXX`). Bluetooth turns off and gives its memory back once Wi-Fi works.
+- **Setup without typing:** *Network* lists the Wi-Fi networks in range. While a new miner's setup network is open, it can also be set up over Bluetooth with Espressif's free "ESP BLE Provisioning" app (it shows up as `PROV_AXEFORGE_XXXX`). Bluetooth turns off and gives its memory back once Wi-Fi works.
 - **Ethernet (NerdQAxe family):** the W5500 Ethernet adapter that plugs onto the NerdQAxe header is found at boot, and the Bitfortun BS-1's built-in port works too. On the NerdQX and NerdOctaxe-γ with die sensors the header pins are taken, so Ethernet is skipped there.
 - **Accessory port (Bitaxe):** the AxeOS accessory protocol on the Bitaxe's accessory header (GPIO39/40, 115200 baud), so displays and controllers made for AxeOS work with AxeForge. Unlike AxeOS, it never sends the Wi-Fi password out.
 - **Advanced chip timing:** job interval and, on BM1370 boards, the version-rolling speed, under *Tuning*. Leave them at 0 for the board's defaults.
@@ -350,7 +355,7 @@ git tag -a v1.4.0 -m "AxeForge v1.4.0"
 git push origin v1.4.0
 ```
 
-The workflow writes the tag into `version.txt`, builds every board with ESP-IDF v5.3.2 and creates a GitHub Release with each board's update file and full image (see the table under Flashing) and `SHA256SUMS.txt`.
+The workflow writes the tag into `version.txt`, builds every board with ESP-IDF v5.3.2 and creates a draft GitHub Release with each board's update file and full image (see the table under Flashing) and `SHA256SUMS.txt`.
 
 Tags with a dash (for example `v1.5.0-beta1`) are marked as pre-releases.
 
@@ -367,6 +372,13 @@ Keep the private key out of the repository and back it up: without it, no miner 
 
 ```bash
 python scripts/sign_release.py axeforge.bin axeforge-*.bin
+```
+
+The workflow leaves the release as a draft, which miners don't see. Upload the `.sig` files to it, then publish it:
+
+```bash
+gh release upload v1.4.0 *.sig
+gh release edit v1.4.0 --draft=false
 ```
 
 `AXEFORGE_SIGNING_KEY` points the script at a key somewhere else.

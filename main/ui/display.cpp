@@ -339,13 +339,29 @@ static void panel_init()
 }
 #endif  // AF_LCD_SPI_ST7789
 
+// LVGL's two draw buffers, taken before Wi-Fi starts. Later, the ordinary heap may
+// have no 19 kB in one piece left; the buffer then lands in the pool kept back for
+// the network and the task stacks, small allocations fill the gap it didn't fit,
+// and the miner runs with a few kB of internal RAM instead of 20.
+static void *s_buf[2];
+
+static void take_buffers()
+{
+#if AF_LCD_SPI_ST7789
+    const int w = 320;
+#else
+    const int w = LCD_H_RES;  // the widest; lvgl_init gives back what a T-Display doesn't use
+#endif
+    for (void *&b : s_buf) b = heap_caps_malloc(w * BUF_LINES * sizeof(lv_color_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+}
+
 static void lvgl_init()
 {
     lv_init();
-    size_t bytes = s_w * BUF_LINES * sizeof(lv_color_t);
-    void *b1 = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    void *b2 = heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    lv_disp_draw_buf_init(&s_draw_buf, b1, b2, s_w * BUF_LINES);
+    const size_t bytes = s_w * BUF_LINES * sizeof(lv_color_t);
+    for (void *&b : s_buf)  // shrinks where it is
+        if (void *n = heap_caps_realloc(b, bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)) b = n;
+    lv_disp_draw_buf_init(&s_draw_buf, s_buf[0], s_buf[1], s_w * BUF_LINES);
 
     lv_disp_drv_init(&s_disp_drv);
     s_disp_drv.hor_res = s_w;
@@ -498,6 +514,7 @@ namespace display {
 
 void start()
 {
+    take_buffers();
     s_snap_done = xSemaphoreCreateBinary();
     xTaskCreatePinnedToCore(display_task, "display", 8192, NULL, 3, NULL, 0);
 }

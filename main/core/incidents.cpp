@@ -2,6 +2,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "esp_log.h"
@@ -9,6 +10,7 @@
 #include "freertos/semphr.h"
 #include "nvs.h"
 
+#include "core/crashlog.h"
 #include "core/state.h"
 
 static const char *TAG = "incidents";
@@ -72,6 +74,14 @@ static void add_v(uint8_t kind, const char *fmt, va_list ap)
     xSemaphoreGive(s_lock);
 }
 
+// "Crash in <task> after 6 s, restarted": the same crash when the task matches
+static bool same_crash(const char *a, const char *b)
+{
+    const char *ea = strstr(a, " after "), *eb = strstr(b, " after ");
+    const size_t na = ea ? (size_t) (ea - a) : strlen(a), nb = eb ? (size_t) (eb - b) : strlen(b);
+    return na == nb && strncmp(a, b, na) == 0;
+}
+
 namespace incidents {
 
 void load(const char *reset_reason, const char *restart_note)
@@ -96,11 +106,28 @@ void load(const char *reset_reason, const char *restart_note)
     char line[56];
     if (!strcmp(r, "power-on")) snprintf(line, sizeof(line), "Power on (the supply was off or unplugged)");
     else if (!strcmp(r, "brownout")) snprintf(line, sizeof(line), "Brownout: the supply dipped and the ESP32 reset");
-    else if (!strcmp(r, "panic")) snprintf(line, sizeof(line), "Crash (firmware panic), restarted");
+    else if (!strcmp(r, "panic")) snprintf(line, sizeof(line), "Crash %s, restarted", crashlog::summary()[0] ? crashlog::summary() : "(firmware panic)");
     else if (strstr(r, "wdt")) snprintf(line, sizeof(line), "Hung (%s watchdog), restarted", r);
     else if (!strcmp(r, "software")) snprintf(line, sizeof(line), "Restart: %s", restart_note && restart_note[0] ? restart_note : "by the firmware");
     else snprintf(line, sizeof(line), "Reset (%s)", r);
     s_last_write = 1;  // defer boot write until SNTP syncs or WRITE_GAP_S passes
+    // a crash loop is one entry with a count, or it pushes everything else out
+    Entry &prev = s_st.e[(s_st.head + MAX_ENTRIES - 1) % MAX_ENTRIES];
+    char base[sizeof(prev.text)];
+    snprintf(base, sizeof(base), "%s", prev.text);
+    int times = 1;
+    char *x = strrchr(base, ' ');
+    if (x && x[1] == 'x' && atoi(x + 2) > 1) times = atoi(x + 2), *x = 0;
+    if (s_st.count && prev.kind == Boot && !strncmp(line, "Crash", 5) && same_crash(base, line)) {
+        snprintf(prev.text, sizeof(prev.text), "%.46s x%d", line, times + 1);
+        const time_t now = time(nullptr);
+        prev.t = now >= CLOCK_VALID ? (uint32_t) now : 0;
+        prev.up = 0;
+        s_fresh[(s_st.head + MAX_ENTRIES - 1) % MAX_ENTRIES] = true;
+        s_dirty = true;
+        s_added++;
+        return;
+    }
     add(Boot, "%s", line);
 }
 

@@ -5,7 +5,7 @@
 #include "esp_ota_ops.h"
 
 // Firmware updates: the app image writer shared by the web upload and the
-// self-update, and the self-update itself. The miner asks GitHub which release is
+// self-update, and the self-update itself. The miner asks its release source which is
 // the latest (every 6 h, and on request), and installs its board's file from it
 // when the user presses Update now, or by itself when auto-update is on.
 namespace fwupdate {
@@ -39,7 +39,7 @@ class Writer {
 enum class State : uint8_t { Idle, Checking, Downloading, Failed };
 
 struct Info {
-    char latest[24];   // newest release tag on GitHub ("v1.4.8"), empty until checked
+    char latest[24];   // newest release tag ("v1.4.8"), empty until checked
     bool newer;        // newer than this firmware
     State state;
     uint8_t pct;       // download progress
@@ -49,7 +49,9 @@ struct Info {
 void start();             // background task; after Wi-Fi is up
 Info info();
 const char *state_name(State s);
-void check_now();         // ask GitHub again, soon
+void check_now();         // ask again, soon
+void source_changed();    // forget what the old source said, and ask the new one
+const char *source();     // the address the last release was found at, "" before
 bool install_now();       // false: busy, or nothing newer to install
 
 } // namespace fwupdate

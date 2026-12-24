@@ -26,12 +26,16 @@
 #include "net/mqtt.h"
 #include "net/solar.h"
 #include "core/board.h"
+#include "core/boost.h"
+#include "core/crashlog.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
 #include "core/gates.h"
 #include "core/fancurve.h"
 #include "core/sched.h"
 #include "net/plug.h"
+#include "net/poolstats.h"
+#include "net/staticip.h"
 #include "core/dust.h"
 #include "core/energy.h"
 #include "core/ota_guard.h"
@@ -284,6 +288,9 @@ static cJSON *status_json()
     char btime[40];
     snprintf(btime, sizeof(btime), "%s %s", app->date, app->time);
     cJSON_AddStringToObject(r, "buildTime", btime);
+    cJSON_AddBoolToObject(r, "safeMode", crashlog::safe_mode());
+    cJSON_AddItemToObject(r, "crash", crashlog::json());  // the last one on record
+    cJSON_AddNumberToObject(r, "boost", boost::remaining_s());  // seconds left
     cJSON_AddBoolToObject(r, "otaPending", ota_guard::pending());
     {
         const fwupdate::Info u = fwupdate::info();
@@ -293,6 +300,7 @@ static cJSON *status_json()
         cJSON_AddStringToObject(uj, "state", fwupdate::state_name(u.state));
         cJSON_AddNumberToObject(uj, "pct", u.pct);
         cJSON_AddStringToObject(uj, "msg", u.msg);
+        cJSON_AddStringToObject(uj, "source", fwupdate::source());
         cJSON_AddBoolToObject(uj, "auto", settings::get().auto_update);
     }
     {
@@ -318,7 +326,7 @@ static cJSON *status_json()
     cJSON_AddItemToObject(r, "solar", solar::json());
     {
         cJSON *pj = plug::json();
-        const float ww = plug::watts();
+        const float ww = plug::wall();
         // J/TH at the wall: what the miner really costs, power supply included
         if (!isnan(ww) && s.hashrate_ghs > 1) cJSON_AddNumberToObject(pj, "jth", roundf(ww / (s.hashrate_ghs / 1000) * 10) / 10);
         cJSON_AddItemToObject(r, "plug", pj);
@@ -344,6 +352,9 @@ static cJSON *status_json()
     cJSON_AddBoolToObject(net, "present", eth::present());
     cJSON_AddBoolToObject(net, "up", eth::up());
     cJSON_AddStringToObject(net, "ip", eth::ip());
+    cJSON_AddBoolToObject(net, "fixed", staticip::in_use(staticip::Ethernet));
+    cJSON_AddBoolToObject(r, "wifiFixed", staticip::in_use(staticip::Wifi));
+    cJSON_AddBoolToObject(r, "wifiTrial", settings::get().wifi_trial);
     cJSON_AddStringToObject(r, "bleSetup", ble_setup::name());
     cJSON *ping = cJSON_AddObjectToObject(r, "net");
     cJSON_AddStringToObject(ping, "target", s.net_target);
@@ -561,6 +572,11 @@ static cJSON *settings_json()
     cJSON *r = cJSON_CreateObject();
     cJSON_AddStringToObject(r, "ssid", c.wifi_ssid);
     cJSON_AddStringToObject(r, "hostname", c.hostname);
+    cJSON_AddStringToObject(r, "ipwifi", c.ip_wifi);
+    cJSON_AddStringToObject(r, "ipeth", c.ip_eth);
+    cJSON_AddStringToObject(r, "ipmask", c.ip_mask);
+    cJSON_AddStringToObject(r, "ipgw", c.ip_gw);
+    cJSON_AddStringToObject(r, "ipdns", c.ip_dns);
     cJSON_AddStringToObject(r, "pages", c.pages);
     cJSON_AddNumberToObject(r, "disptype", c.display_type);
     cJSON_AddBoolToObject(r, "mempool", c.mempool_on);
@@ -582,6 +598,10 @@ static cJSON *settings_json()
     cJSON_AddStringToObject(r, "pricezone", c.price_zone);
     cJSON_AddBoolToObject(r, "priceurlSet", c.price_url[0] != 0);  // may hold a token: never sent back
     cJSON_AddBoolToObject(r, "solaron", c.solar_on);
+    cJSON_AddNumberToObject(r, "solartype", c.solar_type);
+    cJSON_AddStringToObject(r, "solarhost", c.solar_host);
+    cJSON_AddBoolToObject(r, "solartokSet", c.solar_token[0] != 0);  // never sent back
+    cJSON_AddNumberToObject(r, "solarbase", c.solar_base_w);
     cJSON_AddBoolToObject(r, "solarurlSet", c.solar_url[0] != 0);  // may hold a token too
     cJSON_AddStringToObject(r, "solarpath", c.solar_path);
     cJSON_AddBoolToObject(r, "solarinv", c.solar_invert);
@@ -603,8 +623,9 @@ static cJSON *settings_json()
     cJSON_AddBoolToObject(r, "mqttpassSet", c.mqtt_pass[0] != 0);  // never sent back
     cJSON_AddStringToObject(r, "mqttpre", c.mqtt_prefix);
     cJSON_AddStringToObject(r, "pricepath", c.price_path);
-    cJSON_AddNumberToObject(r, "pricemax", c.price_max);
-    cJSON_AddNumberToObject(r, "eprice", c.energy_price);
+    // rounded: a float's 0.260 is 0.25999999, which the form then refuses to save
+    cJSON_AddNumberToObject(r, "pricemax", round(c.price_max * 10000.0) / 10000);
+    cJSON_AddNumberToObject(r, "eprice", round(c.energy_price * 100000.0) / 100000);
     cJSON_AddStringToObject(r, "currency", c.currency);
     cJSON_AddBoolToObject(r, "quieton", c.quiet_on);
     cJSON_AddNumberToObject(r, "quietfrom", c.quiet_from);
@@ -653,6 +674,8 @@ static cJSON *settings_json()
     cJSON_AddBoolToObject(r, "apiTokenSet", c.api_token[0] != 0);
     cJSON_AddBoolToObject(r, "ethonly", c.eth_only);
     cJSON_AddStringToObject(r, "updurl", c.update_url);
+    cJSON_AddNumberToObject(r, "updsrc", c.update_src);
+    cJSON_AddBoolToObject(r, "updbeta", c.update_beta);
     cJSON_AddBoolToObject(r, "plugon", c.plug_on);
     cJSON_AddNumberToObject(r, "plugtype", c.plug_type);
     cJSON_AddStringToObject(r, "plughost", c.plug_host);
@@ -815,7 +838,30 @@ static esp_err_t settings_post(httpd_req_t *req)
     Settings &c = settings::get();
     bool reboot = false;
     // network / pool: applied after a reboot
-    reboot |= copy_str(j, "ssid", c.wifi_ssid, sizeof(c.wifi_ssid));
+    // fixed addresses: checked together, before anything is changed
+    {
+        char w[16], e[16], m[16], g[16], d[16];
+        strcpy(w, c.ip_wifi), strcpy(e, c.ip_eth), strcpy(m, c.ip_mask), strcpy(g, c.ip_gw), strcpy(d, c.ip_dns);
+        bool ch = copy_str(j, "ipwifi", w, sizeof(w));
+        ch |= copy_str(j, "ipeth", e, sizeof(e));
+        ch |= copy_str(j, "ipmask", m, sizeof(m));
+        ch |= copy_str(j, "ipgw", g, sizeof(g));
+        ch |= copy_str(j, "ipdns", d, sizeof(d));
+        if (ch) {
+            if (!m[0]) strcpy(m, "255.255.255.0");
+            if (const char *bad = staticip::check(w, e, m, g, d)) {
+                cJSON_Delete(j);
+                return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad);
+            }
+            // mask, router and DNS matter only once an address is fixed
+            reboot |= w[0] || e[0] || c.ip_wifi[0] || c.ip_eth[0];
+            strcpy(c.ip_wifi, w), strcpy(c.ip_eth, e), strcpy(c.ip_mask, m), strcpy(c.ip_gw, g), strcpy(c.ip_dns, d);
+        }
+    }
+    char old_ssid[sizeof(c.wifi_ssid)], old_pass[sizeof(c.wifi_pass)];
+    strcpy(old_ssid, c.wifi_ssid);
+    strcpy(old_pass, c.wifi_pass);
+    bool wifi_new = copy_str(j, "ssid", c.wifi_ssid, sizeof(c.wifi_ssid));
     {
         // empty means automatic; DHCP only learns a new name at boot
         char old_host[sizeof(c.hostname)];
@@ -830,7 +876,20 @@ static esp_err_t settings_post(httpd_req_t *req)
         }
     }
     cJSON *wp = cJSON_GetObjectItem(j, "wpass");
-    if (cJSON_IsString(wp) && wp->valuestring[0]) reboot |= copy_str(j, "wpass", c.wifi_pass, sizeof(c.wifi_pass));
+    if (cJSON_IsString(wp) && wp->valuestring[0]) wifi_new |= copy_str(j, "wpass", c.wifi_pass, sizeof(c.wifi_pass));
+    if (wifi_new) {
+        wifi::network_edited();  // still on the old network until the restart
+        reboot = true;
+        // on trial: without a connection in two minutes the old network comes back
+        // (wifi::tick). A second change during a trial keeps the one that worked.
+        if (!c.wifi_ssid[0]) {
+            c.wifi_trial = false;
+        } else if (old_ssid[0] && !c.wifi_trial) {
+            strcpy(c.wifi_old_ssid, old_ssid);
+            strcpy(c.wifi_old_pass, old_pass);
+            c.wifi_trial = true;
+        }
+    }
 
     // tuning: picked up live by the tuner
     c.autotune = get_bool(j, "atune", c.autotune);
@@ -1017,6 +1076,26 @@ static esp_err_t settings_post(httpd_req_t *req)
             else ESP_LOGW(TAG, "solar URL ignored: needs http:// or https:// and a host");
         }
     }
+    c.solar_type = (uint8_t) get_int(j, "solartype", c.solar_type, 0, 7);
+    c.solar_base_w = (uint16_t) get_int(j, "solarbase", c.solar_base_w, 0, 20000);
+    {
+        char sh[sizeof(c.solar_host)];
+        snprintf(sh, sizeof(sh), "%s", c.solar_host);
+        if (copy_str(j, "solarhost", sh, sizeof(sh))) {
+            size_t n = strlen(sh);
+            while (n && sh[n - 1] == '/') sh[--n] = 0;
+            bool ok = true;
+            for (const char *p = sh; *p; p++) ok &= *p > ' ' && *p != '"' && *p != '<' && *p != '>' && *p != '\\';
+            if (ok) snprintf(c.solar_host, sizeof(c.solar_host), "%s", sh);
+        }
+        char tok[sizeof(c.solar_token)] = "";
+        if (copy_str(j, "solartok", tok, sizeof(tok)) && tok[0]) {  // empty keeps the saved one
+            bool ok = true;
+            for (const char *p = tok; *p; p++) ok &= *p > ' ' && *p < 127;
+            if (ok) snprintf(c.solar_token, sizeof(c.solar_token), "%s", tok);
+        }
+        if (c.solar_type != 7) c.solar_token[0] = 0;  // picking another source is how it is removed
+    }
     copy_str(j, "solarpath", c.solar_path, sizeof(c.solar_path));
     c.solar_invert = get_bool(j, "solarinv", c.solar_invert);
     c.solar_full_w = (uint16_t) get_int(j, "solarfull", c.solar_full_w, 0, 20000);
@@ -1033,8 +1112,18 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.pool_smart = get_bool(j, "poolsmart", c.pool_smart);
     c.pool_rej_pct = (uint8_t) get_int(j, "poolrej", c.pool_rej_pct, 2, 50);
     c.pool_slow_ms = (uint16_t) get_int(j, "poolslow", c.pool_slow_ms, 500, 20000);
-    // update source: empty = the built-in list
     {
+        const bool beta = get_bool(j, "updbeta", c.update_beta);
+        if (beta != c.update_beta) {
+            c.update_beta = beta;
+            fwupdate::check_now();
+        }
+    }
+    // where updates are looked for and downloaded from
+    {
+        const uint8_t src_was = c.update_src;
+        char url_was[sizeof(c.update_url)];
+        strcpy(url_was, c.update_url);
         char uu[sizeof(c.update_url)];
         snprintf(uu, sizeof(uu), "%s", c.update_url);
         if (copy_str(j, "updurl", uu, sizeof(uu))) {
@@ -1043,11 +1132,17 @@ static esp_err_t settings_post(httpd_req_t *req)
             if (!uu[0] || valid_base_url(uu)) snprintf(c.update_url, sizeof(c.update_url), "%s", uu);
             else ESP_LOGW(TAG, "update address ignored: needs http:// or https:// and a host");
         }
+        c.update_src = (uint8_t) get_int(j, "updsrc", c.update_src, 0, 3);
+        if (c.update_src == 3 && !c.update_url[0]) c.update_src = 0;  // no address, nothing to ask
+        if (c.update_src != src_was || (c.update_src == 3 && strcmp(c.update_url, url_was))) fwupdate::source_changed();
     }
     // smart plug
     {
         const bool was = c.plug_on;
         c.plug_on = get_bool(j, "plugon", c.plug_on);
+        const uint8_t plug_was = c.plug_type;
+        char plug_at[sizeof(c.plug_host)];
+        strcpy(plug_at, c.plug_host);
         c.plug_type = (uint8_t) get_int(j, "plugtype", c.plug_type, 0, 3);
         char ph[sizeof(c.plug_host)];
         snprintf(ph, sizeof(ph), "%s", c.plug_host);
@@ -1059,6 +1154,7 @@ static esp_err_t settings_post(httpd_req_t *req)
             if (ok) snprintf(c.plug_host, sizeof(c.plug_host), "%s", ph);
         }
         copy_str(j, "plugpath", c.plug_path, sizeof(c.plug_path));
+        if (c.plug_type != plug_was || strcmp(c.plug_host, plug_at)) c.plug_ratio = 0;  // learned on the other plug
         if (was != c.plug_on || c.plug_on) plug::refresh_now();
     }
     // weekly schedule
@@ -1145,7 +1241,7 @@ static esp_err_t metrics_get(httpd_req_t *req)
     bool with_swarm = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
                       httpd_query_key_value(q, "swarm", v, sizeof(v)) == ESP_OK && v[0] == '1';
     const MinerState &s = g_state;
-    const size_t cap = with_swarm ? 10240 : 3072;
+    const size_t cap = with_swarm ? 12288 : 6144;
     char *b = (char *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!b) return httpd_resp_send_500(req);
     size_t n = 0;
@@ -1160,6 +1256,13 @@ static esp_err_t metrics_get(httpd_req_t *req)
     if (!isnan(sx)) ADD("axeforge_solar_export_watts %.1f\n", sx);
     ADD("axeforge_shares_accepted_total %lu\naxeforge_shares_rejected_total %lu\naxeforge_blocks_found_total %lu\naxeforge_best_difficulty %.0f\n",
         (unsigned long) s.shares_accepted, (unsigned long) s.shares_rejected, (unsigned long) s.blocks_found, s.best_diff);
+    {
+        const float wall = plug::wall();
+        if (!isnan(wall)) ADD("axeforge_wall_watts %.1f\n", wall);
+        ADD("axeforge_free_internal_bytes %u\naxeforge_boost_seconds %lu\naxeforge_safe_mode %d\naxeforge_network_difficulty %.0f\n",
+            (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned long) boost::remaining_s(), crashlog::safe_mode(),
+            work::nbits_to_difficulty(s.network_nbits));
+    }
     for (int i = 0; i < 2; i++) ADD("axeforge_fan_rpm{fan=\"%d\"} %u\naxeforge_fan_percent{fan=\"%d\"} %u\n", i + 1, s.fan_rpm[i], i + 1, s.fan_duty[i]);
     for (int i = 0; i < AF_NUM_ASICS; i++) ADD("axeforge_chip_ghs{chip=\"%d\"} %.1f\naxeforge_chip_temp_celsius{chip=\"%d\"} %.1f\n", i + 1, s.chip_ghs[i], i + 1, s.chip_temp[i]);
     for (int i = 0; i < AF_POOLS; i++) {
@@ -1189,6 +1292,26 @@ static esp_err_t energy_post(httpd_req_t *req)
     energy::reset_totals();
     return httpd_resp_sendstr(req, "Energy totals reset.");
 }
+
+// {"hours":1..12}, 0 stops it
+static esp_err_t boost_post(httpd_req_t *req)
+{
+    char *body = recv_body(req, 64);
+    cJSON *j = body ? json_parse(body) : nullptr;
+    free(body);
+    cJSON *h = cJSON_GetObjectItem(j, "hours");
+    const int hours = cJSON_IsNumber(h) ? h->valueint : -1;
+    cJSON_Delete(j);
+    if (hours < 0 || hours > 12) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "hours: 0 to 12");
+    boost::start(hours);
+    char msg[64];
+    if (hours) snprintf(msg, sizeof(msg), "Full power for %d hour%s.", hours, hours == 1 ? "" : "s");
+    else snprintf(msg, sizeof(msg), "Boost off.");
+    return httpd_resp_sendstr(req, msg);
+}
+
+static esp_err_t poolstats_get(httpd_req_t *req) { return send_json(req, poolstats::json()); }
+static esp_err_t bests_get(httpd_req_t *req) { return send_json(req, stats::days_json()); }
 
 static esp_err_t incidents_get(httpd_req_t *req) { return send_json(req, incidents::json()); }
 static esp_err_t health_get(httpd_req_t *req) { return send_json(req, health::json()); }
@@ -1626,7 +1749,7 @@ static esp_err_t swarm_post(httpd_req_t *req)
         msg = copy_to_swarm(v) ? "Copying to the other AxeForge miners, answers below in a few seconds."
                                : "Not sent: pick at least one group, or wait for the last action to finish.";
     else if (cJSON_IsString(v = cJSON_GetObjectItem(j, "action")))
-        msg = swarm::request_action(v->valuestring) ? "Sent to the other AxeForge miners, answers below in a few seconds."
+        msg = swarm::request_action(v->valuestring) ? "Sent to the other AxeForge miners, the answers show up below."
                                                     : "Not sent: unknown action, or one is still running.";
     else if (cJSON_IsTrue(cJSON_GetObjectItem(j, "scan"))) {
         swarm::request_scan();
@@ -2196,6 +2319,9 @@ void start()
         {"/api/psu", HTTP_GET, psu_get, NULL},
         {"/api/support", HTTP_GET, support_get, NULL},
         {"/api/vfloor/clear", HTTP_POST, vfloor_clear_post, NULL},
+        {"/api/boost", HTTP_POST, boost_post, NULL},
+        {"/api/poolstats", HTTP_GET, poolstats_get, NULL},
+        {"/api/bests", HTTP_GET, bests_get, NULL},
     };
     for (auto u : uris) {
         if (strncmp(u.uri, "/api/", 5) == 0) {

@@ -9,6 +9,10 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_eth.h"
+#include "esp_heap_caps.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -17,6 +21,7 @@
 #include "core/state.h"
 #include "hw/tmp451.h"
 #include "net/http_util.h"
+#include "net/staticip.h"
 #include "net/wifi.h"
 
 static const char *TAG = "eth";
@@ -48,6 +53,7 @@ static const char *TAG = "eth";
 static bool s_present = false;
 static bool s_up = false;
 static char s_ip[16] = "";
+static esp_eth_handle_t s_eth = NULL;
 
 // One register read in the W5500 frame format: 16-bit address, control byte, data.
 static bool probe()
@@ -71,6 +77,85 @@ static bool probe()
     return ok;
 }
 
+// ESP-IDF's own SPI access hands each frame to the SPI driver where it is, in
+// PSRAM, and the driver then takes a DMA-capable copy from the internal heap for
+// every send. On a miner short of internal RAM (a BS-1 has 12 kB left) that
+// allocation failed now and then: "Failed to allocate priv TX buffer", and the
+// frame was lost. This one owns a single DMA buffer from the start and copies
+// every frame through it.
+#define BOUNCE 1536  // a full frame is 1514 bytes
+struct Spi {
+    spi_device_handle_t dev;
+    SemaphoreHandle_t lock;
+    uint8_t *buf;
+};
+
+static esp_err_t spi_deinit(void *ctx)
+{
+    Spi *s = (Spi *) ctx;
+    if (s->dev) spi_bus_remove_device(s->dev);
+    if (s->lock) vSemaphoreDelete(s->lock);
+    heap_caps_free(s->buf);
+    delete s;
+    return ESP_OK;
+}
+
+static void *spi_init(const void *config)
+{
+    const eth_w5500_config_t *c = (const eth_w5500_config_t *) config;
+    Spi *s = new Spi();
+    s->buf = (uint8_t *) heap_caps_malloc(BOUNCE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    s->lock = xSemaphoreCreateMutex();
+    spi_device_interface_config_t dev = *c->spi_devcfg;
+    dev.command_bits = 16;  // the W5500's address phase
+    dev.address_bits = 8;   // and its control byte
+    if (!s->buf || !s->lock || spi_bus_add_device(c->spi_host_id, &dev, &s->dev) != ESP_OK) {
+        spi_deinit(s);
+        return NULL;
+    }
+    return s;
+}
+
+static esp_err_t spi_xfer(Spi *s, uint32_t cmd, uint32_t addr, const uint8_t *tx, uint8_t *rx, uint32_t len)
+{
+    if (len > BOUNCE) return ESP_ERR_INVALID_SIZE;
+    if (xSemaphoreTake(s->lock, pdMS_TO_TICKS(50)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    spi_transaction_t t = {};
+    t.cmd = (uint16_t) cmd;
+    t.addr = addr;
+    t.length = 8 * len;
+    if (len <= 4) {  // registers: no buffer at all
+        t.flags = tx ? SPI_TRANS_USE_TXDATA : SPI_TRANS_USE_RXDATA;
+        if (tx) memcpy(t.tx_data, tx, len);
+    } else if (tx) {
+        memcpy(s->buf, tx, len);
+        t.tx_buffer = s->buf;
+    } else {
+        t.rx_buffer = s->buf;
+    }
+    const esp_err_t err = spi_device_polling_transmit(s->dev, &t);
+    if (err == ESP_OK && rx) memcpy(rx, len <= 4 ? t.rx_data : s->buf, len);
+    xSemaphoreGive(s->lock);
+    return err;
+}
+
+static esp_err_t spi_read(void *ctx, uint32_t cmd, uint32_t addr, void *data, uint32_t len)
+{
+    return spi_xfer((Spi *) ctx, cmd, addr, NULL, (uint8_t *) data, len);
+}
+
+static esp_err_t spi_write(void *ctx, uint32_t cmd, uint32_t addr, const void *data, uint32_t len)
+{
+    return spi_xfer((Spi *) ctx, cmd, addr, (const uint8_t *) data, NULL, len);
+}
+
+// The adapter has no reset line, so it keeps its state, and the frames it goes on
+// receiving, over a restart of the ESP32. Closed first, the next boot finds it idle.
+static void on_restart()
+{
+    if (s_eth) esp_eth_stop(s_eth);
+}
+
 static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == ETH_EVENT && id == ETHERNET_EVENT_CONNECTED) {
@@ -84,6 +169,7 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
         auto *ev = (ip_event_got_ip_t *) data;
         snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&ev->ip_info.ip));
         s_up = true;
+        staticip::got_ip(staticip::Ethernet);
         ESP_LOGW(TAG, "Ethernet up, ip %s", s_ip);
         http::ensure_mdns(g_state.hostname);
         wifi::eth_changed();
@@ -122,7 +208,12 @@ void start()
     dev.queue_size = 20;
     eth_w5500_config_t w5500 = ETH_W5500_DEFAULT_CONFIG(ETH_HOST, &dev);
     w5500.int_gpio_num = -1;
-    w5500.poll_period_ms = 5;  // no interrupt line on the adapter
+    w5500.poll_period_ms = 1;  // no interrupt line on the adapter
+    w5500.custom_spi_driver.config = &w5500;
+    w5500.custom_spi_driver.init = spi_init;
+    w5500.custom_spi_driver.deinit = spi_deinit;
+    w5500.custom_spi_driver.read = spi_read;
+    w5500.custom_spi_driver.write = spi_write;
     eth_mac_config_t mac_cfg = ETH_MAC_DEFAULT_CONFIG();
     eth_phy_config_t phy_cfg = ETH_PHY_DEFAULT_CONFIG();
     phy_cfg.reset_gpio_num = -1;
@@ -144,6 +235,9 @@ void start()
     esp_netif_attach(netif, esp_eth_new_netif_glue(h));
     esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, on_event, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, on_event, NULL);
+    staticip::apply(staticip::Ethernet, netif);
+    s_eth = h;
+    esp_register_shutdown_handler(on_restart);
     esp_eth_start(h);
 }
 

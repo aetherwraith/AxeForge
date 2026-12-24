@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 
 #include "core/board.h"
+#include "core/crashlog.h"
 #include "core/incidents.h"
 #include "core/health.h"
 #include "core/board_config.h"
@@ -117,16 +118,19 @@ static void boot_guard(esp_reset_reason_t rr)
 }
 #endif
 
-static void *cjson_psram_malloc(size_t sz)
+static void *json_alloc(size_t n)
 {
-    void *p = heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    return p ? p : malloc(sz);
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
 }
 
 extern "C" void app_main(void)
 {
-    cJSON_Hooks cj_hooks = {cjson_psram_malloc, free};
-    cJSON_InitHooks(&cj_hooks);
+    // JSON trees go to PSRAM. One /api/status answer is about 600 small nodes; in
+    // internal RAM they took what little was free for a moment on every poll, and
+    // an Ethernet send in that moment found none for its DMA buffer (BS-1).
+    static cJSON_Hooks hooks = {json_alloc, heap_caps_free};
+    cJSON_InitHooks(&hooks);
     logbuf::init();  // first, so the web console shows the whole boot
     // the SV2 Noise code dumps handshake key material at INFO; never let that reach the web console
     esp_log_level_set("sv2_noise", ESP_LOG_WARN);
@@ -176,6 +180,7 @@ extern "C" void app_main(void)
             nvs_close(h);
         }
     }
+    crashlog::boot(rr);  // before the History names this boot
     incidents::load(g_state.reset_reason, rr == ESP_RST_SW ? web::previous_restart() : "");
     Settings &cfg = settings::get();
     ota_guard::boot(rr);  // before the stock fallback: a bad update goes back to the last AxeForge
@@ -202,20 +207,24 @@ extern "C" void app_main(void)
     if (held_off) monitor::start_paused();
     monitor::start();  // telemetry + fans + emergency cut-off, before any power-up
     wifi::start();
-    eth::start();
+    const bool safe = crashlog::safe_mode();
+    if (safe) incidents::add(incidents::Fault, "Safe mode: it kept crashing at start-up");
+    if (!safe || !cfg.wifi_ssid[0]) eth::start();  // Ethernet stays when it is the only way in
     captive::start();
     notify::start();
     bap::start();
     swarm::start();
     netping::start();
     web::start();
-    weather::start();
-    mempool::start();
-    price::start();
-    solar::start();
-    plug::start();
-    mqtt::start();
-    proxy::start();
+    if (!safe) {
+        weather::start();
+        mempool::start();
+        price::start();
+        solar::start();
+        plug::start();
+        mqtt::start();
+        proxy::start();
+    }
     fwupdate::start();
 
     if (e != board::Error::None) {

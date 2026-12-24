@@ -2,35 +2,35 @@
 
 Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workflow puts that section on the GitHub release page. Changes that are merged but not yet released go under **Unreleased**.
 
-## AxeForge v1.6.2
-
-### Fixes
-- **OLED idle dimming (`scrdim`).** 128×32 OLED boards now honor *Idle screen dim* (`screen_dim_pct`): dimming contrast when set above 0, or powering off when 0, waking on boot button press, alerts, or quiet-hours transitions.
-- **EMC2101 fan RPM & stability fixes.** Fixed 2-byte EMC2101 tach RPM reading (`TACH_MSB`/`TACH_LSB`), `counter_task` stall underflow, and race conditions across the Stratum proxy, HTTP server, Swarm, tuner, and UI.
-
-## AxeForge v1.6.1
-
-### Tuning & Fixes
-- **Fan headroom before thermal wall.** The auto-tuner now waits until fans have no headroom left (`fan_pct >= 90%`) before treating chip or VR temperature as a thermal wall, and fan boost/PI respects custom thermal ceilings.
-- Fixed LAN Stratum proxy leaks/overflows, persistent HTTP `Session` desync, tuner sweep races, header overflow, and UI seams.
-
-## AxeForge v1.6.0
+## AxeForge v1.7.0
 
 ### New
-- **Live SSE stream (`/api/events`).** Server-Sent Events stream for live telemetry and logs without polling.
-- **Scoped read-only Bearer API token.** Optional `apiToken` for read-only access to `/api/status`, `/api/metrics`, `/api/swarm`, `/api/stats`, `/api/history`, and `/api/logs`.
-- **Per-chip V/F Pareto sweep (`/api/tuner/sweep`, `/api/tuner/profile`).** Automated voltage/frequency curve sweep stored to NVS.
-- **Fleet power & thermal budgeting.** Share a fleet-wide watt cap (`fleetw`) and thermal ceiling (`fleetc`) across AxeForge Swarm peers, plus fleet-wide Swarm actions (`identify`, `eco`/`balanced`/`max` presets, `quiet_on`/`quiet_off`, `restart`, `update`, `sync`, bulk OTA).
-- **LAN Stratum V1 mini-proxy.** Optional Stratum V1 multiplexer on port `3334` (`sproxy`) sharing the active upstream pool with up to 4 LAN miners.
-- **Mempool alerts, `/api/solar/test`, and telemetry.** Discord/Telegram alerts for low mempool fees (`mpfee`) and tracked pool blocks (`mppool`), live `/api/solar/test` endpoint, header throttle badge, and `throttle_pct`/`solar_export` in MQTT & `/api/metrics`.
-- **Night-clock dim mode (`scrdim`), fan bearing baseline, and PMBus fault black-box.**
+- **Solar without looking up URLs.** *Tuning → Solar surplus* now has a list: APsystems EZ1 (local mode), OpenDTU, AhoyDTU, Shelly EM / 3EM, Shelly Pro 3EM, Fronius and Home Assistant. Pick yours and type its address. For an inverter you also set how much to keep back for the house. An inverter that is asleep at night counts as 0 W. Built from each maker's documentation and not yet tried on every one of them: tell us how yours does.
+- **Boost.** Full power for 1, 2 or 4 hours, whatever quiet hours, the schedule, solar, heater mode or the electricity price say. It runs the normal tuned clock, never more. *Tuning → Boost*, and in *Swarm* for all miners at once.
+- **Crash report.** When the miner crashes, it writes down the task, the reason and the call stack, and shows them after the restart under *System → Last crash*. The support file has it too, so a crash can be found without a USB cable.
+- **Safe mode.** After three crashes in a row at start-up the miner starts without Ethernet (when Wi-Fi is set up) and without the extras, so you can reach it and update it. It still mines.
+- **Fixed IP addresses** for Wi-Fi and Ethernet. *Network → Fixed address*. If the router doesn't answer on it, the miner uses DHCP until the next restart.
+- **Update the Swarm one by one.** The next miner starts only when the last one is back on the new version and mining. If one isn't, the rest stay as they are.
+- **What the pools say.** *Pools* shows the hashrate, workers and best share the pool has for your address, and on OCEAN the unpaid balance and what the next block would pay. Works with OCEAN, CKPool and Public Pool.
+- **Best share of each day** as a chart over 60 days, and a leaderboard in *Swarm*.
+- **History timeline.** The History card draws what happened when, one line per kind.
+- **Send to AxeForge.** *System → Live logs* can upload the support file and gives you a short code for your bug report. It asks first and says what is in the file.
+- **Choose where updates come from.** *System → Firmware update → Get updates from*: automatic (the AxeForge site, then GitHub), only the AxeForge site, only GitHub, or your own address. The miner checks there and downloads from there. An address you had set before stays selected and is now the only one asked.
+- **Beta versions.** *System → Firmware update → Beta versions* also offers test versions. They are signed like the others.
+- **Wall power when the plug is away.** The miner learns how its own power reading compares with the smart plug's and uses that while the plug doesn't answer. *Tuning → Smart plug* shows how much of the wall power reaches the miner.
+- **Grafana dashboard** for `/api/metrics`, in `docs/grafana`.
 
-### Optimisations
-- Hardware SHA-256 midstate, mempool HTTP keep-alive session, shared mDNS, persistent Swarm `http::Session`, `/api/pools/test`, dynamic ASIC difficulty scaling, and proactive thermal-aware per-chip clock balancing.
-
-## AxeForge v1.5.1
-
-Nothing yet.
+### Fixes
+- **Pools that pay thousands of miners in the coinbase work** ([#98](https://github.com/IsSasoriDev/AxeForge/issues/98)). Stratum V2 jobs over 16 kB ended the connection; now the largest job the protocol allows fits. A pool that says its coinbase is too large for an extended channel gets a standard channel. Stratum V1 jobs can be up to 1 MB. Tried on a NerdQaxe++ with a 65 kB coinbase over V2 and a 340 kB one over V1.
+- **The electricity price stays as you typed it** ([#99](https://github.com/IsSasoriDev/AxeForge/issues/99)). 0.260 came back as 0.25999999 and the form then refused to save anything on that page.
+- **Bitaxe Naja Duo: 700 MHz and 110 W are back.** The 1.6.0 file for this board was built with old settings and held it to 450 MHz and 60 W, so it lowered saved clocks above that and cut the power at 69 W. The other boards had the right limits. If your clock was lowered, set it again under *Tuning*.
+- **A miner comes back by itself after a chip stops hashing.** When the chips were powered up again after a fault, another part of the firmware took one of their answers, so one chip was missing from the count. A Naja Duo then refused to start until someone restarted it, and a NerdQaxe++ went on with three chips of four. All chips are counted now. If they still don't answer, the miner goes on trying every 10 minutes instead of giving up after three times. Heat, power, fan, sensor and regulator faults still keep it off.
+- **Ethernet no longer loses packets when memory is short.** Every packet sent needed a fresh piece of internal memory, and a BS-1 sometimes had none left ("Failed to allocate priv TX buffer"). It now has its own from the start, and status pages no longer eat into the same memory.
+- **Changing Wi-Fi can't lock you out.** A new network that doesn't connect within 2 minutes is dropped: the miner restarts on the old one.
+- **The setup network stays up while you use it.** The miner kept looking for its old network every 10 seconds, which took the setup network off the air each time.
+- **More free memory, and the same on every start.** The screen's buffers could end up in the memory kept for the network, which left some miners with a few kB. They now have their place from the start: a NerdQaxe++ has 26 kB free instead of 20.
+- Bluetooth setup no longer starts on a miner that is already set up and has no memory for it.
+- A series of crashes is one line in the History with a count, instead of pushing everything else out.
 
 ## AxeForge v1.6.0
 

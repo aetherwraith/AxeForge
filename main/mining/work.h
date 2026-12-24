@@ -18,6 +18,11 @@ struct StratumJob {
     uint32_t nbits = 0;
     uint32_t ntime = 0;
     bool clean = false;
+    // Stratum V2 standard channel: the pool sends the merkle root, no coinbase.
+    // With no extranonce to roll, each second's ntime is the next piece of work.
+    bool fixed_root = false;
+    uint8_t root[32];            // header order
+    int64_t t_us = 0;            // when the job became active
 };
 
 // One unit of work handed to the chips. Kept per asic job slot so results
@@ -62,6 +67,32 @@ double nbits_to_difficulty(uint32_t nbits);
 // The next version inside the pool's rolling mask (carries across gaps in the
 // mask, leaves the other bits alone). How the BM1397's midstates are numbered.
 inline uint32_t next_version(uint32_t v, uint32_t mask) { return (v & ~mask) | (((v | ~mask) + 1u) & mask); }
+
+// next_version() taken n times.
+inline uint32_t version_after(uint32_t v, uint32_t mask, uint32_t n)
+{
+    uint32_t carry = 0, out = v & ~mask;
+    for (int b = 0; b < 32; b++) {
+        if (!(mask >> b & 1)) continue;
+        uint32_t s = (v >> b & 1) + (n & 1) + carry;
+        out |= (s & 1) << b;
+        carry = s >> 1;
+        n >>= 1;
+    }
+    return out;
+}
+
+// The ntime a fixed-root job has reached: the protocol lets it run ahead of the
+// pool's by the seconds since the job arrived, no further.
+inline uint32_t fixed_root_ntime(const StratumJob &sj, int64_t now_us)
+{
+    return sj.ntime + (now_us > sj.t_us ? (uint32_t) ((now_us - sj.t_us) / 1000000) : 0);
+}
+
+// Work and chip job for a fixed-root job. `seq` counts the jobs built: chips that
+// don't roll the version themselves (BM1397) get the next versions with each.
+void build_fixed(const StratumJob &sj, uint32_t ntime, uint32_t seq, uint32_t version_mask, double pool_diff, Work &w,
+                 AsicJob &chip_job);
 uint32_t block_height_from_coinb1(const char *coinb1);
 
 } // namespace work

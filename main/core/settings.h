@@ -25,6 +25,16 @@ struct PoolCfg {
 struct Settings {
     char wifi_ssid[33] = "";
     char wifi_pass[65] = "";
+    // a new network is on trial until it has connected; the old one is kept until then
+    bool wifi_trial = false;
+    char wifi_old_ssid[33] = "";
+    char wifi_old_pass[65] = "";
+    // fixed addresses, "" = DHCP (net/staticip.h); mask, router and DNS serve both
+    char ip_wifi[16] = "";
+    char ip_eth[16] = "";
+    char ip_mask[16] = "255.255.255.0";
+    char ip_gw[16] = "";
+    char ip_dns[16] = "";          // "" = the router
     char hostname[33] = "";       // empty: stock firmware's name, else axeforge-XXXX
 
     PoolCfg pools[AF_MAX_POOLS];
@@ -136,8 +146,13 @@ struct Settings {
 
     // solar surplus: watts exported to the grid, read from a URL
     bool solar_on = false;
+    uint8_t solar_type = 0;        // 0 URL, 1 APsystems EZ1, 2 OpenDTU, 3 AhoyDTU, 4 Shelly EM/3EM (Gen1),
+                                   // 5 Shelly Pro 3EM, 6 Fronius, 7 Home Assistant
+    char solar_host[64] = "";      // types 1-7: address, with a port if it isn't the usual one
+    char solar_token[224] = "";    // Home Assistant long-lived access token
+    uint16_t solar_base_w = 0;     // inverter types: what the house itself uses, kept back
     char solar_url[128] = "";
-    char solar_path[40] = "";
+    char solar_path[64] = "";      // where the number is; for Home Assistant the entity
     bool solar_invert = false;     // the meter reports import as positive
     uint16_t solar_full_w = 0;     // surplus needed for full power; 0 = the board's power limit
     uint8_t solar_low_pct = 0;     // clock with less surplus, % of normal; 0 = chips off
@@ -163,12 +178,15 @@ struct Settings {
     // where self-updates come from: a repo address that serves
     // <url>/releases/latest; empty = AxeForge's own site, then GitHub
     char update_url[112] = "";
+    uint8_t update_src = 0;        // 0 AxeForge site then GitHub, 1 AxeForge site, 2 GitHub, 3 update_url
+    bool update_beta = false;      // also take pre-releases
 
     // a smart plug measuring the miner at the wall
     bool plug_on = false;
     uint8_t plug_type = 0;         // 0 Shelly (Gen2+), 1 Shelly Gen1, 2 Tasmota, 3 any URL + JSON path
     char plug_host[96] = "";       // IP/hostname, or the full URL for type 3
     char plug_path[40] = "";       // type 3: dotted path to the watts
+    float plug_ratio = 0;          // wall watts per watt the miner measures itself, learned; 0 = not yet
 
     // weekly schedule: one letter per hour, Monday 00:00 first (7 x 24):
     // 'n' normal, 'e' eco (sched_eco_pct of the clock), 'o' chips off

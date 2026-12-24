@@ -113,7 +113,7 @@ void tick()
         if (month != s_per.month) { s_per.month = month, s_per.kwh_month = s_per.cost_month = 0; dirty = true; }
     }
     // a plug at the wall measures the power supply too: when there is one, it counts
-    const float wall = plug::watts();
+    const float wall = plug::wall();
     const float w = !isnan(wall) ? wall : board::is_powered() ? g_state.pin : 0;
     if (w > 0) {
         double kwh = w / 3600.0 / 1000.0;
@@ -178,7 +178,7 @@ cJSON *json()
     cJSON_AddNumberToObject(r, "kwhMonth", round(per.kwh_month * 1000) / 1000);
     cJSON_AddNumberToObject(r, "costMonth", round(per.cost_month * 100) / 100);
     cJSON_AddNumberToObject(r, "since", tot.since);
-    const float wall = plug::watts();
+    const float wall = plug::wall();
     cJSON_AddStringToObject(r, "measuredAt", isnan(wall) ? "miner" : "wall");
     double w = !isnan(wall) ? wall : board::is_powered() ? g_state.pin : 0;
     if (!isnan(p)) cJSON_AddNumberToObject(r, "costPerDay", round(w * 24 / 1000 * p * 100) / 100);

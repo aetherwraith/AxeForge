@@ -23,6 +23,9 @@ void load();
 void offer(double diff, int pool, int chip);
 void reset();
 cJSON *scoreboard_json();
+// The best share of each day, oldest first, up to 60 days: [{"day","diff"}], day
+// as "2026-12-23" in the time zone of the weather city.
+cJSON *days_json();
 
 // Called once a minute from the counter task: adds a sample to the 24-hour
 // series and writes a changed scoreboard to flash.

@@ -19,7 +19,10 @@ size_t metrics_prom(char *out, size_t cap);
 void flush();                  // the monitor task: writes a changed list to flash
 // Swarm control: sends one action to every AxeForge miner in the list that is
 // online ("restart", "update", "quiet_on", "quiet_off", "identify",
-// "preset_eco", "preset_bal", "preset_max"), in the background.
+// "preset_eco", "preset_bal", "preset_max", "boost", "boost_off"), in
+// the background. "rollout" updates them one at a time: the next one starts only
+// when the last is back on the new version and mining, and a failure stops it.
+// "stop" ends a rollout after the miner it is on.
 // False if the action is unknown or one is already running.
 bool request_action(const char *action);
 // Fleet-wide coordinated power & thermal clock cap (100 = no limit).

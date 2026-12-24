@@ -9,5 +9,9 @@ namespace plug {
 void start();
 void refresh_now();
 float watts();   // NAN when off, or no reading for a minute
-cJSON *json();   // {"on","type","watts","age","error"}
+// The draw at the wall: the plug's reading, or while it doesn't answer the miner's
+// own figure times the ratio learned from it. NAN when neither is there.
+float wall(bool *measured = nullptr);
+void tick_minute();  // monitor: keeps the learned ratio in flash
+cJSON *json();   // {"on","type","watts","wall","efficiency","age","error"}
 }

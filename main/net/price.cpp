@@ -1,4 +1,5 @@
 #include "price.h"
+#include "core/boost.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -210,7 +211,7 @@ void refresh_now()
     if (s_task) xTaskNotifyGive(s_task);
 }
 
-bool want_pause() { return s_pause; }
+bool want_pause() { return s_pause && !boost::active(); }
 
 float market_ct_kwh()
 {

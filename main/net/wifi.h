@@ -5,6 +5,8 @@
 // ("AxeForge-XXXX", 192.168.4.1) when none are saved or the connection fails.
 namespace wifi {
 void start();
+void tick();  // the monitor, once a second: a new network that doesn't work goes back to the old one
+void network_edited();  // the saved network is about to change: this start no longer judges it
 bool connected();
 bool in_setup_mode();
 // 802.11w on the current Wi-Fi link: 1 protected management frames in use, 0 not

@@ -217,6 +217,14 @@ void load()
     }
     get_str(h, "ssid", s.wifi_ssid, sizeof(s.wifi_ssid));
     get_str(h, "wpass", s.wifi_pass, sizeof(s.wifi_pass));
+    get_bool(h, "wtrial", s.wifi_trial);
+    get_str(h, "ssidold", s.wifi_old_ssid, sizeof(s.wifi_old_ssid));
+    get_str(h, "wpassold", s.wifi_old_pass, sizeof(s.wifi_old_pass));
+    get_str(h, "ipwifi", s.ip_wifi, sizeof(s.ip_wifi));
+    get_str(h, "ipeth", s.ip_eth, sizeof(s.ip_eth));
+    get_str(h, "ipmask", s.ip_mask, sizeof(s.ip_mask));
+    get_str(h, "ipgw", s.ip_gw, sizeof(s.ip_gw));
+    get_str(h, "ipdns", s.ip_dns, sizeof(s.ip_dns));
     get_str(h, "host", s.hostname, sizeof(s.hostname));
 
     size_t len = 0;
@@ -312,6 +320,10 @@ void load()
     get_u8(h, "quietscr", s.quiet_screen_pct);
     get_u8(h, "rephour", s.report_hour);
     get_bool(h, "solaron", s.solar_on);
+    get_u8(h, "solartype", s.solar_type);
+    get_str(h, "solarhost", s.solar_host, sizeof(s.solar_host));
+    get_str(h, "solartok", s.solar_token, sizeof(s.solar_token));
+    get_u16(h, "solarbase", s.solar_base_w);
     get_str(h, "solarurl", s.solar_url, sizeof(s.solar_url));
     get_str(h, "solarpath", s.solar_path, sizeof(s.solar_path));
     get_bool(h, "solarinv", s.solar_invert);
@@ -333,10 +345,14 @@ void load()
     get_str(h, "mqttpass", s.mqtt_pass, sizeof(s.mqtt_pass));
     get_str(h, "mqttpre", s.mqtt_prefix, sizeof(s.mqtt_prefix));
     get_str(h, "updurl", s.update_url, sizeof(s.update_url));
+    if (s.update_url[0]) s.update_src = 3;  // set before there was a choice
+    get_u8(h, "updsrc", s.update_src);
+    get_bool(h, "updbeta", s.update_beta);
     get_bool(h, "plugon", s.plug_on);
     get_u8(h, "plugtype", s.plug_type);
     get_str(h, "plughost", s.plug_host, sizeof(s.plug_host));
     get_str(h, "plugpath", s.plug_path, sizeof(s.plug_path));
+    get_float(h, "plugratio", s.plug_ratio);
     get_bool(h, "schedon", s.sched_on);
     get_str(h, "sched", s.sched, sizeof(s.sched));
     get_u8(h, "schedeco", s.sched_eco_pct);
@@ -389,6 +405,14 @@ void save()
     const Settings &s = s_settings;
     nvs_set_str(h, "ssid", s.wifi_ssid);
     nvs_set_str(h, "wpass", s.wifi_pass);
+    nvs_set_u8(h, "wtrial", s.wifi_trial);
+    nvs_set_str(h, "ssidold", s.wifi_old_ssid);
+    nvs_set_str(h, "wpassold", s.wifi_old_pass);
+    nvs_set_str(h, "ipwifi", s.ip_wifi);
+    nvs_set_str(h, "ipeth", s.ip_eth);
+    nvs_set_str(h, "ipmask", s.ip_mask);
+    nvs_set_str(h, "ipgw", s.ip_gw);
+    nvs_set_str(h, "ipdns", s.ip_dns);
     nvs_set_str(h, "host", s.hostname);
     char *pools = pools_to_json();
     nvs_set_str(h, "pools", pools);
@@ -465,6 +489,10 @@ void save()
     nvs_set_u8(h, "quietscr", s.quiet_screen_pct);
     nvs_set_u8(h, "rephour", s.report_hour);
     nvs_set_u8(h, "solaron", s.solar_on);
+    nvs_set_u8(h, "solartype", s.solar_type);
+    nvs_set_str(h, "solarhost", s.solar_host);
+    nvs_set_str(h, "solartok", s.solar_token);
+    nvs_set_u16(h, "solarbase", s.solar_base_w);
     nvs_set_str(h, "solarurl", s.solar_url);
     nvs_set_str(h, "solarpath", s.solar_path);
     nvs_set_u8(h, "solarinv", s.solar_invert);
@@ -486,10 +514,13 @@ void save()
     nvs_set_str(h, "mqttpass", s.mqtt_pass);
     nvs_set_str(h, "mqttpre", s.mqtt_prefix);
     nvs_set_str(h, "updurl", s.update_url);
+    nvs_set_u8(h, "updsrc", s.update_src);
+    nvs_set_u8(h, "updbeta", s.update_beta);
     nvs_set_u8(h, "plugon", s.plug_on);
     nvs_set_u8(h, "plugtype", s.plug_type);
     nvs_set_str(h, "plughost", s.plug_host);
     nvs_set_str(h, "plugpath", s.plug_path);
+    set_float(h, "plugratio", s.plug_ratio);
     nvs_set_u8(h, "schedon", s.sched_on);
     nvs_set_str(h, "sched", s.sched);
     nvs_set_u8(h, "schedeco", s.sched_eco_pct);

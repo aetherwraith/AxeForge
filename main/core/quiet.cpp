@@ -1,6 +1,7 @@
 #include "quiet.h"
 
 #include <time.h>
+#include "core/boost.h"
 #include "core/settings.h"
 #include "net/weather.h"
 
@@ -9,7 +10,7 @@ namespace quiet {
 bool active()
 {
     const Settings &c = settings::get();
-    if (!c.quiet_on || c.quiet_from == c.quiet_to) return false;
+    if (!c.quiet_on || c.quiet_from == c.quiet_to || boost::active()) return false;
     struct tm t;
     if (!weather::local_time(&t)) return false;
     const int h = t.tm_hour, from = c.quiet_from, to = c.quiet_to;

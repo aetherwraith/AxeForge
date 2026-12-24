@@ -46,6 +46,11 @@ static const uint8_t CHIP_ID[6] = {0xaa, 0x55, 0x13, 0x70, 0x00, 0x00};
 #endif
 
 static SemaphoreHandle_t s_tx_lock;
+// init() reads the port itself to count the chips. On a power-up after a fault the
+// miner's result task is already running and took one of the answers: a 4-chip
+// board came back with 3, a 2-chip Naja Duo with 1, which it refuses to power.
+static SemaphoreHandle_t s_rx_lock;
+static volatile bool s_rx_hold = false;  // init() wants the port: receive() steps aside
 static float s_freq = 56.25f;
 static uint32_t s_diff_mask = 0xffffffff;
 static uint32_t s_version_mask = 0xffffffff;
@@ -325,11 +330,27 @@ static void set_version_mask_all()
     s_version_mask = 0xffffffff;  // init rolls all 16 bits; the pool's mask is applied afterwards
 }
 
+namespace {
+struct RxHold {
+    RxHold()
+    {
+        s_rx_hold = true;
+        xSemaphoreTake(s_rx_lock, portMAX_DELAY);
+    }
+    ~RxHold()
+    {
+        s_rx_hold = false;
+        xSemaphoreGive(s_rx_lock);
+    }
+};
+} // namespace
+
 namespace asic {
 
 void uart_init()
 {
     s_tx_lock = xSemaphoreCreateMutex();
+    s_rx_lock = xSemaphoreCreateMutex();
     s_pll_lock = xSemaphoreCreateRecursiveMutex();
     uart_config_t cfg = {};
     cfg.baud_rate = 115200;
@@ -345,6 +366,7 @@ void uart_init()
 
 int init(float freq_mhz, int expected_chips, uint32_t difficulty)
 {
+    RxHold hold;  // before the flush: a read in progress ends first
     // Freshly powered chips listen at 115200. After switch_to_fast_baud() the UART
     // stays at 1 Mbaud, so every later power-up (fault retry, overheat recovery)
     // found no chips unless the port is set back first.
@@ -752,7 +774,7 @@ static bool read_synced_frame(uint8_t *b, int len, int timeout_ms)
 #if AF_ASIC_BM1397
 // 9-byte frames: AA 55, nonce or register value (4), midstate number or chip
 // address, job id or register, CRC with bit 7 set on a nonce
-bool receive(AsicResult &out, int timeout_ms)
+static bool read_frame(AsicResult &out, int timeout_ms)
 {
     uint8_t b[9];
     if (!read_synced_frame(b, sizeof(b), timeout_ms)) return false;
@@ -775,7 +797,7 @@ bool receive(AsicResult &out, int timeout_ms)
     return true;
 }
 #else
-bool receive(AsicResult &out, int timeout_ms)
+static bool read_frame(AsicResult &out, int timeout_ms)
 {
     uint8_t b[11];
     if (!read_synced_frame(b, sizeof(b), timeout_ms)) return false;
@@ -807,6 +829,18 @@ bool receive(AsicResult &out, int timeout_ms)
     return true;
 }
 #endif
+
+bool receive(AsicResult &out, int timeout_ms)
+{
+    if (s_rx_hold) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        return false;
+    }
+    xSemaphoreTake(s_rx_lock, portMAX_DELAY);
+    bool ok = read_frame(out, timeout_ms);
+    xSemaphoreGive(s_rx_lock);
+    return ok;
+}
 
 void read_register_all(uint8_t reg) { send2(CMD_READ_ALL, 0x00, reg); }
 

@@ -13,6 +13,7 @@
 #include "core/dust.h"
 #include "core/energy.h"
 #include "core/fancurve.h"
+#include "core/crashlog.h"
 #include "core/incidents.h"
 #include "core/ota_guard.h"
 #include "core/psu.h"
@@ -31,6 +32,7 @@
 #include "net/price.h"
 #include "net/solar.h"
 #include "net/swarm.h"
+#include "net/plug.h"
 #include "net/wifi.h"
 
 static const char *TAG = "monitor";
@@ -39,7 +41,7 @@ static const char *TAG = "monitor";
 #define COOLDOWN_HYST_C 20.0f
 #define RECOVERY_FREQ_DROP 50
 #define MAX_FAULT_RETRIES 3
-#define SLOW_RETRY_S 600  // input (supply) faults, once the quick retries are used
+#define SLOW_RETRY_S 600  // supply and silent-chip faults, once the quick retries are used
 #define MAX_OVERHEAT_RETRIES 3
 #define MAX_RESUME_TRIES 5   // power-ups after a price pause before it counts as a fault
 #define RESUME_WAIT_S 60
@@ -100,6 +102,8 @@ static RTC_NOINIT_ATTR struct {
 static void emergency(SysStatus status, const char *why);
 // the clock and voltage running when the last power cut came: a retry never starts above it
 static uint16_t s_cut_freq = 0, s_cut_mv = 0;
+// the last cut was for chips that went silent, not for heat, power, a fan or a sensor
+static bool s_chip_fault = false;
 
 // The watchdog's answer to a silent chain (the "flatline", see miner.cpp): power
 // the chips down and up again at the same clock and voltage, as a restart does,
@@ -116,6 +120,7 @@ static bool restart_chain()
         if (t && now - t < 3600) recent++;
     if (recent >= CHAIN_RESTARTS_PER_HOUR) {
         emergency(SysStatus::Fault, "Chips keep going silent (3 restarts in an hour)");
+        s_chip_fault = true;
         return false;
     }
     when[next] = now ? now : 1;
@@ -128,6 +133,7 @@ static bool restart_chain()
     board::Error e = board::power_up(f, mv);
     if (e != board::Error::None) {
         emergency(SysStatus::Fault, board::error_text(e));
+        s_chip_fault = e == board::Error::NoChips || e == board::Error::ChipMissing;
         return false;
     }
     g_state.wd_chain++;
@@ -142,6 +148,7 @@ static void emergency(SysStatus status, const char *why)
     // whatever else was pending belongs to the power-up being cut now
     g_state.chip_stall = 0;
     g_state.no_hash = false;
+    s_chip_fault = false;
     ESP_LOGE(TAG, "EMERGENCY: %s", why);
     if (s_note.magic != EMERGENCY_NOTE_MAGIC) s_note.count = 0;
     s_note.count++;
@@ -215,11 +222,14 @@ static void monitor_task(void *)
         board::read_telemetry();
         psu::tick();
         ota_guard::tick();
+        crashlog::tick();
+        wifi::tick();
         energy::tick();
         if (g_state.uptime_s % 60 == 0) {
             dust::tick_minute();
             report::tick_minute();
             health::tick_minute();
+            plug::tick_minute();
         }
         Settings &cfg = settings::get();
         const board::Limits &lim = board::limits();
@@ -307,11 +317,13 @@ static void monitor_task(void *)
                 health::chip_stopped(g_state.chip_stall - 1, board::freq_mhz(), board::core_mv());
                 g_state.chip_stall = 0;
                 emergency(SysStatus::Fault, why);
+                s_chip_fault = true;
                 continue;
             }
             if (g_state.no_hash) {
                 g_state.no_hash = false;
                 emergency(SysStatus::Fault, "No chip is hashing");
+                s_chip_fault = true;
                 continue;
             }
             if (g_state.no_results) {
@@ -514,15 +526,17 @@ static void monitor_task(void *)
                 }
             }
         } else if (g_state.status == SysStatus::Fault &&
-                   (fault_retries < MAX_FAULT_RETRIES || (input_fault && ++slow_wait >= SLOW_RETRY_S))) {
-            // An input fault is the supply, not the miner: a dip passes. After the
-            // quick retries it keeps trying every SLOW_RETRY_S; other faults stay off.
+                   (fault_retries < MAX_FAULT_RETRIES || ((input_fault || s_chip_fault) && ++slow_wait >= SLOW_RETRY_S))) {
+            // An input fault is the supply, not the miner: a dip passes. Chips that went
+            // silent can come back too: a Naja Duo stayed off for 7 hours after its three
+            // quick retries and came up fine on the next restart. Both keep trying every SLOW_RETRY_S; heat, power, fan, sensor
+            // and regulator faults stay off.
             static int wait = 0;
             if (fault_retries >= MAX_FAULT_RETRIES || ++wait >= 30) {
                 wait = 0;
                 slow_wait = 0;
                 if (fault_retries < MAX_FAULT_RETRIES) fault_retries++;
-                else ESP_LOGW(TAG, "input fault: trying again (every %d min)", SLOW_RETRY_S / 60);
+                else ESP_LOGW(TAG, "%s fault: trying again (every %d min)", input_fault ? "input" : "chip", SLOW_RETRY_S / 60);
                 ESP_LOGW(TAG, "retrying after fault (%d/%d)", fault_retries, MAX_FAULT_RETRIES);
                 uint16_t f = cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;

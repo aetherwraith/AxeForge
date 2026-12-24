@@ -292,6 +292,53 @@ static void test_bad_extranonce2_size()
     }
 }
 
+// A standard channel sends the merkle root itself: the same header must come out
+// as from the coinbase, and ntime follows the clock.
+static void test_fixed_root()
+{
+    StratumJob j = genesis_job();
+    Work a, b;
+    AsicJob ca, cb;
+    work::build(j, GENESIS_EN1, 0x2a, 4, 0x1fffe000, 1, a, ca);
+    j.fixed_root = true;
+    memcpy(j.root, a.merkle_root, 32);
+    j.coinb1 = j.coinb2 = (char *) "";
+    j.t_us = 5000000;
+    work::build_fixed(j, j.ntime, 7, 0x1fffe000, 1, b, cb);
+    CHECK(b.valid && !b.extranonce2[0]);
+    CHECK(memcmp(&ca, &cb, sizeof(ca)) == 0);
+    CHECK(work::nonce_difficulty(a, 12345, a.version) == work::nonce_difficulty(b, 12345, b.version));
+    CHECK(work::fixed_root_ntime(j, 5999999) == j.ntime);
+    CHECK(work::fixed_root_ntime(j, 65000000) == j.ntime + 60);
+    CHECK(work::fixed_root_ntime(j, 0) == j.ntime);
+    BlockTemplate t;
+    work::describe_template(j, "", 0, t);
+    CHECK(t.n_outputs == 0 && t.nbits == j.nbits);
+    uint32_t v = 0x20000004;
+    for (uint32_t n = 0; n < 70000; n++) {
+        if (n % 997 == 0 || n > 65530) CHECK(work::version_after(0x20000004, 0x1fffe000, n) == v);
+        v = work::next_version(v, 0x1fffe000);
+    }
+}
+
+// The largest extended job the protocol can carry, as from a pool that pays
+// thousands of miners in the coinbase.
+static void test_sv2_large_job()
+{
+    std::string m;
+    auto u = [&](uint32_t x, int n) { while (n--) { m += (char) (x & 0xff); x >>= 8; } };
+    u(3, 4); u(77, 4); u(0, 1); u(0x20000000, 4); u(1, 1); u(20, 1);
+    m += std::string(20 * 32, 'b');
+    u(65535, 2); m += std::string(65535, 'p');
+    u(65535, 2); m += std::string(65534, 's') + "e";
+    uint32_t ch = 0;
+    sv2_ext_job_t *ej = sv2_parse_new_extended_mining_job((const uint8_t *) m.data(), m.size(), &ch);
+    CHECK(ej && ch == 3 && ej->job_id == 77 && ej->coinbase_prefix_len == 65535 && ej->coinbase_suffix_len == 65535);
+    CHECK(ej && ej->coinbase_suffix[65534] == 'e');
+    if (ej) sv2_ext_job_free(ej);
+    CHECK(sv2_parse_new_extended_mining_job((const uint8_t *) m.data(), m.size() - 1, &ch) == nullptr);
+}
+
 // cJSON recurses per nesting level; json_parse refuses deep input before it does.
 static void test_json_depth()
 {
@@ -547,6 +594,8 @@ int main()
     test_json_depth();
     test_fancurve();
     test_json_helpers();
+    test_fixed_root();
+    test_sv2_large_job();
     test_sv2_targets();
     test_sv2_frames();
     test_sv2_noise_chunks();

@@ -8,6 +8,7 @@
 #include "nvs.h"
 
 #include "core/state.h"
+#include "net/weather.h"
 
 static const char *TAG = "stats";
 
@@ -25,6 +26,18 @@ static int s_head = 0, s_count = 0;
 static float s_acc_hr = 0, s_acc_temp = 0, s_acc_power = 0;
 static int s_acc_n = 0;
 
+// ------------------------------------------------------------------ best of each day
+#define BEST_DAYS 60
+struct DayBest {
+    uint16_t day;   // days since 1970-01-01, local time; 0 = empty
+    uint16_t pad;
+    float diff;
+};
+static DayBest s_days[BEST_DAYS];  // a ring by day % BEST_DAYS
+static float s_day_best = 0;       // since the last tick; only the job task raises it
+static bool s_days_dirty = false;
+static int s_days_age = 0;         // minutes since they were last written
+
 namespace stats {
 
 void load()
@@ -33,12 +46,15 @@ void load()
     if (nvs_open("axeforge", NVS_READONLY, &h) != ESP_OK) return;
     size_t len = sizeof(s_top);
     if (nvs_get_blob(h, "top", s_top, &len) != ESP_OK || len != sizeof(s_top)) memset(s_top, 0, sizeof(s_top));
+    len = sizeof(s_days);
+    if (nvs_get_blob(h, "daybest", s_days, &len) != ESP_OK || len != sizeof(s_days)) memset(s_days, 0, sizeof(s_days));
     nvs_close(h);
     if (s_top[0].diff > g_state.best_diff) g_state.best_diff = s_top[0].diff;
 }
 
 void offer(double diff, int pool, int chip)
 {
+    if (diff > s_day_best) s_day_best = (float) diff;
     if (diff <= s_top[AF_TOP_SHARES - 1].diff) return;  // the usual case, no lock needed
     time_t now = time(NULL);
     TopShare t;
@@ -66,6 +82,9 @@ void reset()
 {
     portENTER_CRITICAL(&s_mux);
     memset(s_top, 0, sizeof(s_top));
+    memset(s_days, 0, sizeof(s_days));
+    s_day_best = 0;
+    s_days_dirty = true;
     s_dirty = true;
     portEXIT_CRITICAL(&s_mux);
     g_state.best_diff = g_state.session_best = 0;
@@ -107,6 +126,31 @@ void tick()
         s_acc_n = 0;
     }
 
+    // the best share of the day; flash at most once an hour, and at a new day
+    struct tm tm;
+    bool new_day = false;
+    if (s_day_best > 0 && weather::local_time(&tm)) {
+        const uint16_t today = (uint16_t) ((time(NULL) + g_state.weather.utc_offset_s) / 86400);
+        DayBest &d = s_days[today % BEST_DAYS];
+        new_day = d.day != today;
+        if (new_day) d = {today, 0, 0};
+        if (s_day_best > d.diff) {
+            d.diff = s_day_best;
+            s_days_dirty = true;
+        }
+        s_day_best = 0;
+    }
+    if (s_days_dirty && (++s_days_age >= 60 || new_day || s_dirty)) {
+        nvs_handle_t h;
+        if (nvs_open("axeforge", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_blob(h, "daybest", s_days, sizeof(s_days));
+            nvs_commit(h);
+            nvs_close(h);
+        }
+        s_days_dirty = false;
+        s_days_age = 0;
+    }
+
     if (!s_dirty) return;
     TopShare copy[AF_TOP_SHARES];
     portENTER_CRITICAL(&s_mux);
@@ -118,6 +162,28 @@ void tick()
     nvs_set_blob(h, "top", copy, sizeof(copy));
     nvs_commit(h);
     nvs_close(h);
+}
+
+cJSON *days_json()
+{
+    cJSON *a = cJSON_CreateArray();
+    uint16_t last = 0;
+    for (const DayBest &d : s_days)
+        if (d.day > last) last = d.day;
+    for (int k = BEST_DAYS - 1; last && k >= 0; k--) {
+        const DayBest &d = s_days[(last - k) % BEST_DAYS];
+        if (d.day != last - k) continue;
+        const time_t t = (time_t) d.day * 86400;
+        struct tm tm;
+        gmtime_r(&t, &tm);
+        char day[16];
+        strftime(day, sizeof(day), "%Y-%m-%d", &tm);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "day", day);
+        cJSON_AddNumberToObject(o, "diff", d.diff);
+        cJSON_AddItemToArray(a, o);
+    }
+    return a;
 }
 
 cJSON *day_json()

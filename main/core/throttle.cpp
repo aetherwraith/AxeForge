@@ -1,6 +1,7 @@
 #include "throttle.h"
 
 #include "freertos/FreeRTOS.h"
+#include "core/boost.h"
 #include "core/quiet.h"
 #include "core/sched.h"
 #include "core/settings.h"
@@ -29,6 +30,10 @@ static const char *s_why = "";
 
 uint8_t pct()
 {
+    if (boost::active()) {
+        s_why = "";
+        return 100;
+    }
     uint8_t best = 100;
     const char *why = "";
     if (quiet::active()) {

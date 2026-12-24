@@ -58,8 +58,13 @@ static bool valid_en1(const char *s)
 // Difficulty as shown in the UI and API: whole, rounded up.
 static uint32_t shown_diff(double d) { return d >= 4294967295.0 ? UINT32_MAX : (uint32_t) ceil(d); }
 
+// A pool that pays its miners in the coinbase sends one output for each: at
+// thousands of them a job is hundreds of kB. V1 starts small and grows with the
+// lines that come; SV2's buffer holds the largest job the protocol can carry
+// (two 64 kB coinbase halves, 255 branches). Both live in PSRAM.
 #define V1_RX_BUF 8192
-#define SV2_RX_BUF 16384
+#define V1_RX_MAX (1024 * 1024)
+#define SV2_RX_BUF (32 + 255 * 32 + 2 * (2 + 65535))
 #define ID_CONFIGURE 1
 #define ID_SUBSCRIBE 2
 #define ID_AUTHORIZE 3
@@ -119,6 +124,10 @@ struct Pool {
     uint32_t prev_nbits = 0;
     bool has_prev = false;
     sv2_ext_job_t *pending[SV2_PENDING_JOBS_SIZE] = {};
+    // The pool can't fit its coinbase in an extended job: use a standard channel,
+    // where it sends only the merkle root. Kept until the pools are changed.
+    volatile bool standard = false;
+    sv2_pending_job_t pending_std[SV2_PENDING_JOBS_SIZE] = {};
 
     // hashrate estimate from accepted work
     double work_window = 0;
@@ -131,7 +140,8 @@ static char *dup_str(const char *s)
 {
     size_t n = strlen(s) + 1;
     char *d = (char *) malloc(n);
-    if (d) memcpy(d, s, n);
+    if (!d) return nullptr;
+    memcpy(d, s, n);
     return d;
 }
 
@@ -205,7 +215,7 @@ static void publish(Pool &p, StratumJob &j, const char *coinb1_hex, const char *
     p.job = j;
     p.job.coinb1 = c1;
     p.job.coinb2 = c2;
-    p.have_job = true;
+    p.have_job = p.job.coinb1 && p.job.coinb2;  // no memory for it: wait for the next one
     p.gen++;
     if (j.clean) p.clean = true;
     xSemaphoreGive(p.lock);
@@ -340,6 +350,7 @@ static void transport_close(Pool &p)
         if (j) sv2_ext_job_free(j);
         j = nullptr;
     }
+    for (auto &j : p.pending_std) j.valid = false;
     p.has_prev = false;
 }
 
@@ -518,14 +529,12 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
     p.unanswered_s = 0;
     set_status(p, cfg.proto == PoolProto::V1Tls ? "Connected (TLS)" : "Connected");
 
-    char *buf = (char *) heap_caps_malloc(V1_RX_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!buf) buf = (char *) malloc(V1_RX_BUF);
-    if (!buf) return;
-    int fill = 0, tls_zero = 0;
-    bool discard_line = false;
+    int cap = V1_RX_BUF, fill = 0, tls_zero = 0;
+    char *buf = (char *) heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) buf = (char *) malloc(cap);
     int64_t last_rx = esp_timer_get_time();
     p.bad_subscribe = false;
-    while (!p.restart && !p.bad_subscribe) {
+    while (buf && !p.restart && !p.bad_subscribe) {
         if (watchdog_reconnect(p)) break;
         // poll without the lock so submits are never blocked behind a read
         int ready = esp_transport_poll_read(p.t, 1000);
@@ -538,7 +547,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
             continue;
         }
         xSemaphoreTake(p.io, portMAX_DELAY);
-        int n = esp_transport_read(p.t, buf + fill, V1_RX_BUF - 1 - fill, 100);
+        int n = esp_transport_read(p.t, buf + fill, cap - 1 - fill, 100);
         xSemaphoreGive(p.io);
         if (n < 0 || (n == 0 && ready > 0 && (cfg.proto == PoolProto::V1 || ++tls_zero >= 3))) {
             set_status(p, "Connection closed");
@@ -547,23 +556,29 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
         if (n == 0) continue;
         tls_zero = 0;
         last_rx = esp_timer_get_time();
+        char *start = buf, *from = buf + fill, *nl;  // what was there before has no line end
         fill += n;
         buf[fill] = 0;
-        char *start = buf, *nl;
-        while ((nl = strchr(start, '\n')) != NULL) {
+        while ((nl = strchr(from, '\n')) != NULL) {
             *nl = 0;
-            if (discard_line) {
-                discard_line = false;
-            } else if (nl > start) {
-                v1_message(p, start);
-            }
-            start = nl + 1;
+            if (nl > start) v1_message(p, start);
+            start = from = nl + 1;
         }
         fill = strlen(start);
-        if (start != buf) memmove(buf, start, fill + 1);
-        if (fill >= V1_RX_BUF - 1) {
-            fill = 0;
-            discard_line = true;
+        memmove(buf, start, fill + 1);
+        if (fill >= cap - 1) {
+            char *more = nullptr;
+            if (cap < V1_RX_MAX) {
+                more = (char *) heap_caps_realloc(buf, cap * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (!more) more = (char *) realloc(buf, cap * 2);
+            }
+            if (!more) {
+                ESP_LOGE(TAG, "pool %d: a message over %d kB", p.idx + 1, cap / 1024);
+                set_status(p, "Pool's job is too large");
+                break;
+            }
+            buf = more;
+            cap *= 2;
         }
     }
     free(buf);
@@ -615,6 +630,42 @@ static void v2_publish_ext(Pool &p, sv2_ext_job_t *ej)
     ESP_LOGI(TAG, "pool %d: SV2 job %lu", p.idx + 1, (unsigned long) ej->job_id);
 }
 
+// A standard channel's job: the merkle root is all there is.
+static void v2_publish_std(Pool &p, uint32_t job_id, uint32_t version, const uint8_t root[32], uint32_t ntime)
+{
+    StratumJob j;
+    snprintf(j.job_id, sizeof(j.job_id), "%lu", (unsigned long) job_id);
+    swap_words(p.prev_hash, j.prev_hash_raw);
+    j.version = version;
+    j.nbits = p.prev_nbits;
+    j.ntime = ntime;
+    j.clean = true;
+    j.fixed_root = true;
+    memcpy(j.root, root, 32);
+    j.t_us = esp_timer_get_time();
+    xSemaphoreTake(p.lock, portMAX_DELAY);
+    p.en1[0] = 0;
+    p.en2_len = 0;
+    xSemaphoreGive(p.lock);
+    publish(p, j, "", "");
+    ESP_LOGI(TAG, "pool %d: SV2 job %lu (standard)", p.idx + 1, (unsigned long) job_id);
+}
+
+// The pool refused or closed the extended channel. True when its coinbase is the
+// reason and a standard channel can take over: the next connection opens one.
+static bool v2_wants_standard(Pool &p, const char *reason)
+{
+    if (p.standard || !strstr(reason, "coinbase")) return false;
+    if (settings::get().payout_mode == 1) {
+        // without a coinbase there is nothing for the payout check to look at
+        ESP_LOGW(TAG, "pool %d: no standard channel while the payout check is enforced", p.idx + 1);
+        return false;
+    }
+    ESP_LOGW(TAG, "pool %d: %s: a standard channel instead", p.idx + 1, reason);
+    p.standard = true;
+    return true;
+}
+
 static void v2_activate(Pool &p, sv2_ext_job_t *ej)
 {
     memcpy(ej->prev_hash, p.prev_hash, 32);
@@ -628,7 +679,25 @@ static void v2_message(Pool &p, uint8_t type, const uint8_t *pl, int len)
 {
     uint32_t channel;
     switch (type) {
+    case SV2_MSG_NEW_MINING_JOB: {
+        uint32_t job_id, ntime, version;
+        bool now;
+        uint8_t root[32];
+        if (!p.standard || sv2_parse_new_mining_job(pl, len, &channel, &job_id, &now, &ntime, &version, root) != 0) return;
+        if (channel != p.channel_id) return;
+        if (now && p.has_prev) {
+            v2_publish_std(p, job_id, version, root, ntime);
+        } else {  // future job
+            sv2_pending_job_t &f = p.pending_std[job_id % SV2_PENDING_JOBS_SIZE];
+            f.job_id = job_id;
+            f.version = version;
+            memcpy(f.merkle_root, root, 32);
+            f.valid = true;
+        }
+        break;
+    }
     case SV2_MSG_NEW_EXTENDED_MINING_JOB: {
+        if (p.standard) return;  // for a group we don't take part in
         sv2_ext_job_t *ej = sv2_parse_new_extended_mining_job(pl, len, &channel);
         if (!ej) return;
         if (!ej->version_rolling_allowed) {
@@ -656,6 +725,12 @@ static void v2_message(Pool &p, uint8_t type, const uint8_t *pl, int len)
         p.prev_nbits = nbits;
         p.has_prev = true;
         int slot = job_id % SV2_PENDING_JOBS_SIZE;
+        sv2_pending_job_t &f = p.pending_std[slot];
+        if (p.standard) {
+            if (f.valid && f.job_id == job_id) v2_publish_std(p, job_id, f.version, f.merkle_root, ntime);
+            f.valid = false;
+            break;
+        }
         sv2_ext_job_t *ej = p.pending[slot];
         if (ej && ej->job_id == job_id) {
             p.pending[slot] = nullptr;
@@ -715,7 +790,8 @@ static void v2_message(Pool &p, uint8_t type, const uint8_t *pl, int len)
         if (sv2_parse_close_channel(pl, len, &channel, reason, sizeof(reason)) != 0) break;
         if (channel != p.channel_id && (p.group_id == 0 || channel != p.group_id)) break;
         ESP_LOGW(TAG, "pool %d: pool closed SV2 channel %lu: %s", p.idx + 1, (unsigned long) channel, reason);
-        set_status(p, "Channel closed by pool: %s", reason);
+        if (v2_wants_standard(p, reason)) set_status(p, "Switching to a standard channel");
+        else set_status(p, "Channel closed by pool: %s", reason);
         p.channel_closed = true;
         break;
     }
@@ -760,14 +836,19 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
 
     uint8_t *buf = (uint8_t *) heap_caps_malloc(SV2_RX_BUF, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) buf = (uint8_t *) malloc(SV2_RX_BUF);
-    if (!buf) return;
+    if (!buf) {
+        set_status(p, "Out of memory");
+        return;
+    }
+    const bool standard = p.standard;
     uint8_t hdr[6];
     int len = 0;
     sv2_frame_header_t fh;
     const esp_app_desc_t *app = esp_app_get_description();
 
     int n = sv2_build_setup_connection(buf, SV2_RX_BUF, cfg.url, cfg.port, "AxeForge", asic::MODEL, app->version, "",
-                                       SV2_SETUP_FLAGS_REQUIRES_VERSION_ROLLING);
+                                       SV2_SETUP_FLAGS_REQUIRES_VERSION_ROLLING |
+                                           (standard ? SV2_SETUP_FLAGS_REQUIRES_STANDARD_JOBS : 0));
     if (n < 0 || !send_frame(p, buf, n) || !v2_recv(p, hdr, buf, &len)) goto out;
     sv2_parse_frame_header(hdr, &fh);
     if (fh.msg_type == SV2_MSG_SETUP_CONNECTION_ERROR) {
@@ -808,15 +889,35 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
     {
         float hs = nominal_hashrate();
         ESP_LOGI(TAG, "pool %d: SV2 nominal hashrate %.0f GH/s", p.idx + 1, hs / 1e9f);
-        n = sv2_build_open_extended_mining_channel(buf, SV2_RX_BUF, 1, cfg.user, hs, 6);
+        n = standard ? sv2_build_open_standard_mining_channel(buf, SV2_RX_BUF, 1, cfg.user, hs)
+                     : sv2_build_open_extended_mining_channel(buf, SV2_RX_BUF, 1, cfg.user, hs, 6);
     }
     if (n < 0 || !send_frame(p, buf, n) || !v2_recv(p, hdr, buf, &len)) goto out;
     sv2_parse_frame_header(hdr, &fh);
-    if (fh.msg_type != SV2_MSG_OPEN_EXTENDED_MINING_CHANNEL_SUCCESS) {
-        set_status(p, "SV2 channel refused - check worker");
+    if (fh.msg_type != (standard ? SV2_MSG_OPEN_STANDARD_MINING_CHANNEL_SUCCESS
+                                 : SV2_MSG_OPEN_EXTENDED_MINING_CHANNEL_SUCCESS)) {
+        uint32_t req;
+        char code[64] = "";  // request id and reason: laid out as CloseChannel
+        if (fh.msg_type == SV2_MSG_OPEN_MINING_CHANNEL_ERROR &&
+            sv2_parse_close_channel(buf, len, &req, code, sizeof(code)) == 0 && v2_wants_standard(p, code))
+            set_status(p, "Switching to a standard channel");
+        else
+            set_status(p, code[0] ? "SV2 channel refused: %s" : "SV2 channel refused - check worker", code);
         goto out;
     }
-    {
+    if (standard) {
+        uint32_t req, group;
+        uint8_t target[32];
+        if (sv2_parse_open_channel_success(buf, len, &req, &p.channel_id, target, p.ext_prefix, &p.ext_prefix_len,
+                                           &group) != 0)
+            goto out;
+        p.ext_size = 0;
+        p.diff = sv2_target_to_diff(target);
+        p.seq = 0;
+        p.group_id = group;
+        p.channel_closed = false;
+        p.bad_subscribe = false;
+    } else {
         uint32_t req, group;
         uint16_t ext_size;
         uint8_t target[32];
@@ -842,7 +943,8 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
     p.lag_have = false;
     g_state.pools[p.idx].diff = shown_diff(p.diff);
     set_status(p, have_key ? "Connected (SV2, verified)" : "Connected (SV2, encrypted)");
-    ESP_LOGI(TAG, "pool %d: SV2 channel %lu open, diff %.2f", p.idx + 1, (unsigned long) p.channel_id, p.diff);
+    ESP_LOGI(TAG, "pool %d: SV2 %s channel %lu open, diff %.2f", p.idx + 1, standard ? "standard" : "extended",
+             (unsigned long) p.channel_id, p.diff);
 
     {
         // Same rule as V1: a pool that has sent nothing for this long has stopped
@@ -952,6 +1054,7 @@ void start()
 void reconfigure()
 {
     for (auto &p : s_pools) {
+        p.standard = false;
         p.restart = true;
         if (p.task) xTaskNotifyGive(p.task);
     }
@@ -972,6 +1075,12 @@ bool fetch_job(int i, StratumJob &out, JobInfo &info, uint32_t *gen)
         out = p.job;
         out.coinb1 = dup_str(p.job.coinb1);
         out.coinb2 = dup_str(p.job.coinb2);
+        if (!out.coinb1 || !out.coinb2) {
+            free(out.coinb1);
+            free(out.coinb2);
+            xSemaphoreGive(p.lock);
+            return false;
+        }
         strcpy(info.en1, p.en1);
         info.en2_len = p.en2_len;
         info.version_mask = p.version_mask;
@@ -1008,6 +1117,12 @@ void submit(int i, const Work &w, uint32_t nonce, uint32_t version, int chip)
         xSemaphoreTake(p.lock, portMAX_DELAY);
         uint32_t seq = p.seq++;
         xSemaphoreGive(p.lock);
+        if (p.standard) {
+            int n = sv2_build_submit_shares_standard(frame, sizeof(frame), p.channel_id, seq,
+                                                     strtoul(w.job_id, NULL, 10), nonce, w.ntime, version);
+            if (n > 0) send_frame(p, frame, n);
+            return;
+        }
         int n = sv2_build_submit_shares_extended(frame, sizeof(frame), p.channel_id, seq,
                                                  strtoul(w.job_id, NULL, 10), nonce, w.ntime, version, en2,
                                                  (uint8_t) en2_len);

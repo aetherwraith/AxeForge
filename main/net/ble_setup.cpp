@@ -20,18 +20,17 @@ static const char *TAG = "ble";
 
 static bool s_active = false, s_ended = false;
 static char s_name[24] = "";
+static char s_ssid[33] = "", s_pass[65] = "";  // from the app, not tried yet
 
 static void on_prov(void *, esp_event_base_t, int32_t id, void *data)
 {
     switch (id) {
     case WIFI_PROV_CRED_RECV: {
         auto *sta = (wifi_sta_config_t *) data;
-        Settings &c = settings::get();
-        snprintf(c.wifi_ssid, sizeof(c.wifi_ssid), "%.32s", (const char *) sta->ssid);
-        snprintf(c.wifi_pass, sizeof(c.wifi_pass), "%.64s", (const char *) sta->password);
-        snprintf(g_state.ssid, sizeof(g_state.ssid), "%s", c.wifi_ssid);
-        settings::save();
-        ESP_LOGW(TAG, "Wi-Fi '%s' received over Bluetooth, connecting", c.wifi_ssid);
+        // saved once it has connected: a typo must not replace a network that works
+        snprintf(s_ssid, sizeof(s_ssid), "%.32s", (const char *) sta->ssid);
+        snprintf(s_pass, sizeof(s_pass), "%.64s", (const char *) sta->password);
+        ESP_LOGW(TAG, "Wi-Fi '%s' received over Bluetooth, connecting", s_ssid);
         break;
     }
     case WIFI_PROV_CRED_FAIL: {
@@ -40,7 +39,15 @@ static void on_prov(void *, esp_event_base_t, int32_t id, void *data)
         wifi_prov_mgr_reset_sm_state_on_failure();  // let the app try again
         break;
     }
-    case WIFI_PROV_CRED_SUCCESS: ESP_LOGW(TAG, "Wi-Fi set up over Bluetooth"); break;
+    case WIFI_PROV_CRED_SUCCESS: {
+        Settings &c = settings::get();
+        snprintf(c.wifi_ssid, sizeof(c.wifi_ssid), "%s", s_ssid);
+        snprintf(c.wifi_pass, sizeof(c.wifi_pass), "%s", s_pass);
+        snprintf(g_state.ssid, sizeof(g_state.ssid), "%s", s_ssid);
+        settings::save_later();  // the monitor writes it: this runs on the small event task
+        ESP_LOGW(TAG, "Wi-Fi set up over Bluetooth");
+        break;
+    }
     case WIFI_PROV_END:
         // releases the BLE stack and, with FREE_BTDM, the controller's memory for good
         wifi_prov_mgr_deinit();

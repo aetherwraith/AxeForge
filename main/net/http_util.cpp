@@ -1,5 +1,6 @@
 #include "http_util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_crt_bundle.h"
@@ -50,7 +51,7 @@ static char *read_resp(esp_http_client_handle_t c, const char *url, size_t max_l
     return buf;
 }
 
-char *get(const char *url, size_t max_len, int timeout_ms, bool quiet)
+char *get(const char *url, size_t max_len, int timeout_ms, bool quiet, const char *bearer)
 {
     esp_http_client_handle_t c = init_client(url, timeout_ms, false);
     if (!c) {  // the URL did not parse or has no host
@@ -58,6 +59,11 @@ char *get(const char *url, size_t max_len, int timeout_ms, bool quiet)
         return NULL;
     }
     esp_http_client_set_header(c, "Accept-Encoding", "identity");
+    if (bearer && bearer[0]) {
+        char auth[240];
+        snprintf(auth, sizeof(auth), "Bearer %s", bearer);
+        esp_http_client_set_header(c, "Authorization", auth);  // copied
+    }
     char *buf = NULL;
     if (esp_http_client_open(c, 0) == ESP_OK) {
         buf = read_resp(c, url, max_len, quiet);
@@ -118,7 +124,7 @@ void Session::reset()
     }
 }
 
-char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet)
+char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet, const char *bearer)
 {
     for (int attempt = 0; attempt < 2; attempt++) {
         const bool reused = (m_h != nullptr);
@@ -130,10 +136,22 @@ char *Session::get(const char *url, size_t max_len, int timeout_ms, bool quiet)
                 return NULL;
             }
             esp_http_client_set_header(c, "Accept-Encoding", "identity");
+            if (bearer && bearer[0]) {
+                char auth[240];
+                snprintf(auth, sizeof(auth), "Bearer %s", bearer);
+                esp_http_client_set_header(c, "Authorization", auth);
+            }
             m_h = c;
         } else {
             esp_http_client_set_url(c, url);
             esp_http_client_set_timeout_ms(c, timeout_ms);
+            if (bearer && bearer[0]) {
+                char auth[240];
+                snprintf(auth, sizeof(auth), "Bearer %s", bearer);
+                esp_http_client_set_header(c, "Authorization", auth);
+            } else {
+                esp_http_client_delete_header(c, "Authorization");
+            }
         }
         if (esp_http_client_open(c, 0) == ESP_OK) {
             char *buf = read_resp(c, url, max_len, quiet);

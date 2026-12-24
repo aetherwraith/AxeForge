@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_random.h"
@@ -22,6 +23,8 @@
 #include "net/ble_setup.h"
 #include "net/eth.h"
 #include "net/http_util.h"
+#include "net/staticip.h"
+#include "net/web.h"
 
 // Not in a public header: ESP-IDF's own supplicant calls it to decide whether the
 // link has a management-frame key. Weak, so a later ESP-IDF without it still links
@@ -39,9 +42,25 @@ static volatile bool s_setup = false;
 // the cable goes, or for a scan from the Wi-Fi form.
 static bool s_radio_off = false;
 static int s_retries = 0;
+static volatile bool s_judge = false;   // this start is the trial of a new network, see tick()
+static volatile bool s_joined = false;  // had an address on the saved network since boot
 static esp_timer_handle_t s_reconnect_timer;
 
-static void reconnect_cb(void *) { esp_wifi_connect(); }
+// While the setup network is open, every try to join the saved one scans all
+// channels and takes the radio off the setup network's: phones dropped off it, or
+// never got a page. So not at all while someone is on it, else once a minute.
+#define SETUP_RETRY_MS 60000
+static void reconnect_cb(void *)
+{
+    if (s_setup) {
+        wifi_sta_list_t on = {};
+        if (esp_wifi_ap_get_sta_list(&on) == ESP_OK && on.num > 0) {
+            esp_timer_start_once(s_reconnect_timer, SETUP_RETRY_MS * 1000ULL);
+            return;
+        }
+    }
+    esp_wifi_connect();
+}
 
 // The name given to DHCP (and shown by Swarm): ours if set, else the one the
 // stock firmware saved (so a flashed miner keeps its old name), else one made
@@ -114,6 +133,8 @@ static void start_setup_ap()
     }
 }
 
+#define BLE_NEEDS (70 * 1024)
+
 static void setup_ap_task(void *)
 {
     // first setup: open, there is nothing on the miner yet. Later: WPA2, and the
@@ -140,7 +161,11 @@ static void setup_ap_task(void *)
     g_state.status = SysStatus::SetupAP;
     ESP_LOGW(TAG, "setup AP %s up at 192.168.4.1 (%s)", g_state.ap_ssid,
              g_state.ap_pass[0] ? "WPA2, password on the screen" : "open");
-    ble_setup::start(g_state.ap_pass[0] ? g_state.ap_pass : nullptr);
+    // Bluetooth needs about 60 kB of internal RAM. A new miner has it; one that is
+    // set up and mining doesn't, and running dry in there restarts it.
+    if (configured && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < BLE_NEEDS)
+        ESP_LOGW(TAG, "Bluetooth setup stays off: not enough memory while mining");
+    else ble_setup::start(g_state.ap_pass[0] ? g_state.ap_pass : nullptr);
     s_setup_starting = false;
     vTaskDelete(NULL);
 }
@@ -208,12 +233,14 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
         if (esp_timer_get_time() - s_down_since_us >= SETUP_AFTER_S * 1000000LL)
             start_setup_ap();  // keeps retrying STA in the background
         esp_timer_stop(s_reconnect_timer);
-        esp_timer_start_once(s_reconnect_timer, (s_retries < 8 ? 1000 : 10000) * 1000ULL);
+        esp_timer_start_once(s_reconnect_timer, (s_setup ? SETUP_RETRY_MS : s_retries < 8 ? 1000 : 10000) * 1000ULL);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         auto *ev = (ip_event_got_ip_t *) data;
         snprintf(g_state.ip, sizeof(g_state.ip), IPSTR, IP2STR(&ev->ip_info.ip));
         s_connected = true;
         s_retries = 0;
+        s_joined = true;
+        staticip::got_ip(staticip::Wifi);
         if (s_setup) {
             esp_wifi_set_mode(WIFI_MODE_STA);
             s_setup = false;
@@ -245,6 +272,7 @@ void start()
     esp_netif_create_default_wifi_ap();
     pick_hostname();
     esp_netif_set_hostname(sta_netif, g_state.hostname);
+    staticip::apply(staticip::Wifi, sta_netif);
     ESP_LOGI(TAG, "hostname %s", g_state.hostname);
     http::ensure_mdns(g_state.hostname);
 
@@ -256,6 +284,7 @@ void start()
 
     Settings &s = settings::get();
     strncpy(g_state.ssid, s.wifi_ssid, sizeof(g_state.ssid) - 1);
+    s_judge = s.wifi_trial;
     esp_wifi_set_mode(WIFI_MODE_STA);
     if (s.wifi_ssid[0]) {
         wifi_config_t sta = {};
@@ -280,6 +309,41 @@ void start()
 }
 
 bool connected() { return s_connected || eth::up(); }
+
+// A network typed into the web page is on trial (settings_post keeps the old one):
+// without an address on it in this long, the miner goes back to the one that worked.
+#define TRIAL_S 120
+
+// Only a start that began on the new network can judge it. The page saves it while
+// the miner is still on the old one, a second before the restart: judged there, the
+// old connection counted as the new one's and the old network was forgotten.
+void network_edited() { s_judge = false; }
+
+void tick()
+{
+    staticip::tick();
+    Settings &c = settings::get();
+    if (!s_judge || !c.wifi_trial || s_radio_off) return;  // Ethernet only: nothing to judge yet
+    if (s_joined) {
+        c.wifi_trial = false;
+        c.wifi_old_ssid[0] = c.wifi_old_pass[0] = 0;
+        settings::save();
+        ESP_LOGI(TAG, "Wi-Fi '%s' works, keeping it", c.wifi_ssid);
+        return;
+    }
+    if (g_state.uptime_s < TRIAL_S) return;
+    ESP_LOGW(TAG, "no connection to '%s' in %d s: back to '%s'", c.wifi_ssid, TRIAL_S, c.wifi_old_ssid);
+    char why[80];
+    snprintf(why, sizeof(why), "Wi-Fi \"%.16s\" didn't connect", c.wifi_ssid);
+    snprintf(c.wifi_ssid, sizeof(c.wifi_ssid), "%s", c.wifi_old_ssid);
+    snprintf(c.wifi_pass, sizeof(c.wifi_pass), "%s", c.wifi_old_pass);
+    c.wifi_trial = false;
+    c.wifi_old_ssid[0] = c.wifi_old_pass[0] = 0;
+    settings::save();
+    // a restart, not a change in place: the driver may refuse another network while
+    // it is still trying the last one
+    web::restart(why);
+}
 
 // A mesh moves its stations between radios (802.11v transition requests); each
 // move drops the open connections for a moment. With the cable in, Wi-Fi is only

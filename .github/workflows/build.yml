@@ -155,6 +155,9 @@ jobs:
           name: AxeForge ${{ env.VERSION }}
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+          # published by hand once the .sig files are uploaded: miners refuse a
+          # release without them (README, Signing a release)
+          draft: true
           files: |
             dist/*.bin
             dist/axeforge-factory-images.zip

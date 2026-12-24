@@ -16,6 +16,7 @@
 #include "nvs.h"
 
 #include "core/board_config.h"
+#include "core/incidents.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
@@ -63,7 +64,7 @@ static volatile bool s_scan = false, s_scanning = false;
 // swarm control: the action asked for, and what each miner answered
 static volatile int s_action = 0;  // index into ACTIONS + 1, 0 = none
 static bool s_acting = false;
-static char s_action_result[256] = "";
+static char s_action_result[512] = "";
 struct Action {
     const char *name, *path, *body, *done;
 };
@@ -77,7 +78,11 @@ static const Action ACTIONS[] = {
     {"preset_bal", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"overclock\":false}", "balanced preset"},
     {"preset_max", "/api/settings", "{\"atune\":true,\"tgoal\":0,\"overclock\":true,\"confirm\":\"OVERCLOCK\"}", "max preset"},
     {"copy", "/api/settings", nullptr, "settings copied"},  // body from request_copy
+    {"boost", "/api/boost", "{\"hours\":2}", "at full power for 2 h"},
+    {"boost_off", "/api/boost", "{\"hours\":0}", "boost off"},
+    {"rollout", nullptr, "", ""},  // run_rollout
 };
+static volatile bool s_stop = false;
 static char *s_copy_body;  // PSRAM, set by request_copy
 static TaskHandle_t s_task;
 
@@ -529,24 +534,136 @@ static void run_bulk_ota()
     }
 }
 
+struct Target {
+    char ip[16], name[33];
+};
+static Target s_targets[MAX_PEERS];  // off the stack: only the swarm task uses it
+
+// The other AxeForge miners that are online.
+static int targets()
+{
+    int n = 0;
+    Lock l;
+    for (int i = 0; i < s_count; i++)
+        if (s_peers[i].online && !strcmp(s_peers[i].kind, "AxeForge") && strcmp(s_peers[i].ip, g_state.ip)) {
+            snprintf(s_targets[n].ip, sizeof(s_targets[n].ip), "%s", s_peers[i].ip);
+            snprintf(s_targets[n].name, sizeof(s_targets[n].name), "%s", s_peers[i].name);
+            n++;
+        }
+    return n;
+}
+
+// What a rollout watches on the miner it is updating.
+struct UpdState {
+    char version[24], latest[24], state[16], status[12];
+    bool newer, pending;
+    float ghs;
+};
+
+static bool fetch_update(const char *ip, UpdState &u)
+{
+    char url[48];
+    snprintf(url, sizeof(url), "http://%s/api/status", ip);
+    char *body = http::get(url, MAX_BODY, HTTP_TIMEOUT_MS, true);
+    cJSON *j = body ? json_parse(body) : nullptr;
+    free(body);
+    if (!j) return false;
+    u = {};
+    str(j, "version", u.version, sizeof(u.version));
+    str(j, "status", u.status, sizeof(u.status));
+    u.ghs = num(j, "hashrate");
+    u.pending = cJSON_IsTrue(cJSON_GetObjectItem(j, "otaPending"));
+    cJSON *o = cJSON_GetObjectItem(j, "update");
+    str(o, "latest", u.latest, sizeof(u.latest));
+    str(o, "state", u.state, sizeof(u.state));
+    u.newer = cJSON_IsTrue(cJSON_GetObjectItem(o, "newer"));
+    cJSON_Delete(j);
+    return u.version[0] != 0;
+}
+
+#define ROLL_CHECK_S 60    // for the miner to look for a release
+#define ROLL_BACK_S 1200   // for the download, the restart and two minutes of good mining
+#define ROLL_POLL_MS 10000
+
+// One miner. NULL when it is on the new version and mining (or already was, *done
+// says which), else what went wrong.
+static const char *update_one(const char *ip, const char **done)
+{
+    char url[64];
+    snprintf(url, sizeof(url), "http://%s/api/update", ip);
+    UpdState u, was;
+    if (!fetch_update(ip, was)) return "no answer";
+    int st = http::post_axeforge(url, "check");
+    if (st == 401 || st == 403) {
+        *done = "skipped, it needs its login";
+        return nullptr;
+    }
+    if (st != 200) return "refused the update check";
+    const uint32_t asked = g_state.uptime_s;
+    bool known = false;
+    while (!known && g_state.uptime_s - asked < ROLL_CHECK_S) {
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        known = fetch_update(ip, u) && u.latest[0] && !strcmp(u.state, "idle") && g_state.uptime_s - asked >= 12;
+    }
+    if (!known) return "couldn't look for a release";
+    if (!u.newer) {
+        *done = "already up to date";
+        return nullptr;
+    }
+    if (http::post_axeforge(url, "") != 200) return "refused the update";
+    const uint32_t started = g_state.uptime_s;
+    while (g_state.uptime_s - started < ROLL_BACK_S) {
+        vTaskDelay(pdMS_TO_TICKS(ROLL_POLL_MS));
+        poll_all();  // the page keeps showing live figures meanwhile
+        if (!fetch_update(ip, u)) continue;  // restarting
+        if (!strcmp(u.version, was.version)) {
+            if (!strcmp(u.state, "failed")) return "the update failed";
+            continue;
+        }
+        if (!strcmp(u.status, "fault") || !strcmp(u.status, "overheat")) continue;
+        // paused on purpose (price, solar, schedule) counts as well
+        if (!u.pending && (u.ghs > 0 || !strcmp(u.status, "paused"))) {
+            *done = "updated";
+            return nullptr;
+        }
+    }
+    return "didn't come back mining on the new version";
+}
+
+static void run_rollout()
+{
+    const int n = targets();
+    static char out[sizeof(s_action_result)];
+    out[0] = 0;
+    if (!n) snprintf(out, sizeof(out), "No other AxeForge miner online in the Swarm.");
+    for (int i = 0; i < n; i++) {
+        const char *who = s_targets[i].name[0] ? s_targets[i].name : s_targets[i].ip;
+        size_t used = strlen(out);
+        if (s_stop) {
+            snprintf(out + used, sizeof(out) - used, "%sstopped, %d left as they were", used ? ", " : "", n - i);
+            break;
+        }
+        snprintf(s_action_result, sizeof(s_action_result), "%.400s%sNow %d of %d: %s", out, used ? ". " : "", i + 1, n, who);
+        const char *done = "";
+        const char *bad = update_one(s_targets[i].ip, &done);
+        snprintf(out + used, sizeof(out) - used, "%s%s: %s", used ? ", " : "", who, bad ? bad : done);
+        ESP_LOGW(TAG, "rollout: %s: %s", s_targets[i].ip, bad ? bad : done);
+        if (bad) {
+            used = strlen(out);
+            if (i + 1 < n) snprintf(out + used, sizeof(out) - used, ". Stopped there, %d not touched", n - i - 1);
+            incidents::add(incidents::Fault, "Swarm update stopped at %.20s", who);
+            break;
+        }
+    }
+    snprintf(s_action_result, sizeof(s_action_result), "%s", out);
+}
+
 // One action to every online AxeForge miner in the list; the answers go to
 // s_action_result for the web UI ("192.168.1.20 restarting, .21 needs login").
 static void run_action(const Action &a)
 {
-    struct Target {
-        char ip[16], name[33];
-    };
-    static Target t[MAX_PEERS];  // off the stack: only this task runs it
-    int n = 0;
-    {
-        Lock l;
-        for (int i = 0; i < s_count; i++)
-            if (s_peers[i].online && !strcmp(s_peers[i].kind, "AxeForge") && strcmp(s_peers[i].ip, g_state.ip)) {
-                snprintf(t[n].ip, sizeof(t[n].ip), "%s", s_peers[i].ip);
-                snprintf(t[n].name, sizeof(t[n].name), "%s", s_peers[i].name);
-                n++;
-            }
-    }
+    const int n = targets();
+    Target *const t = s_targets;
     static char out[sizeof(s_action_result)];
     out[0] = 0;
     int ok = 0;
@@ -589,7 +706,8 @@ static void swarm_task(void *)
             int act = s_action;
             if (act > 0) {
                 s_acting = true;
-                run_action(ACTIONS[act - 1]);
+                if (ACTIONS[act - 1].path) run_action(ACTIONS[act - 1]);
+                else run_rollout();
                 s_action = 0;
                 s_acting = false;
             }
@@ -776,7 +894,12 @@ bool request_copy(const char *json)
 
 bool request_action(const char *action)
 {
+    if (!strcmp(action, "stop")) {
+        s_stop = true;
+        return s_action || s_acting;
+    }
     if (s_action || s_acting) return false;
+    s_stop = false;
     if (!strcmp(action, "copy")) return false;  // needs its body: request_copy
     for (int i = 0; i < (int) (sizeof(ACTIONS) / sizeof(ACTIONS[0])); i++)
         if (!strcmp(action, ACTIONS[i].name)) {

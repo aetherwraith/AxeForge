@@ -74,3 +74,6 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE AF_GIT_SHA="${AF_GIT_SHA}")
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers -Wno-format-truncation
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-enum-enum-conversion>)
+
+# core/crashlog.cpp notes what crashed before ESP-IDF's own handler restarts
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler" "-u __wrap_esp_panic_handler")

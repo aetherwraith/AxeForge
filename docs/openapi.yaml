@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: AxeForge miner API
-  version: 1.6.5
+  version: 1.7.0
   description: |
     The HTTP API every AxeForge miner serves at `http://<miner-ip>/api/...`. The web UI uses
     exactly these calls.
@@ -47,6 +47,11 @@ components:
       properties:
         ssid: {type: string}
         hostname: {type: string, description: empty means automatic; reboots}
+        ipwifi: {type: string, description: 'fixed IPv4 address for Wi-Fi, empty = DHCP; reboots. A wrong set is refused with 400'}
+        ipeth: {type: string, description: 'the same for Ethernet'}
+        ipmask: {type: string, description: network mask for both}
+        ipgw: {type: string, description: the router; needed with a fixed address}
+        ipdns: {type: string, description: 'DNS server, empty = the router'}
         atune: {type: boolean, description: auto-tune on}
         freq: {type: integer, description: MHz, when auto-tune is off}
         mv: {type: integer, description: core mV, when auto-tune is off}
@@ -112,7 +117,10 @@ components:
         quietscr: {type: integer, description: 'screen brightness cap in quiet hours, %, 0 = off'}
         rephour: {type: integer, description: 'local hour of the daily report (notify bit 64)'}
         solaron: {type: boolean, description: solar surplus mode}
-        solarpath: {type: string, description: dotted path to the watts in that JSON}
+        solartype: {type: integer, description: '0 your own URL, 1 APsystems EZ1, 2 OpenDTU, 3 AhoyDTU, 4 Shelly EM/3EM (Gen1), 5 Shelly Pro 3EM, 6 Fronius, 7 Home Assistant'}
+        solarhost: {type: string, description: 'types 1-7: address of the device, with a port if it is not the usual one'}
+        solarbase: {type: integer, description: 'types 1-3: W kept back for the house, since an inverter only knows what the panels make'}
+        solarpath: {type: string, description: 'type 0: dotted path to the watts in that JSON; type 7: the entity'}
         solarinv: {type: boolean, description: the meter reports import as positive}
         solarfull: {type: integer, description: 'surplus in W for full power, 0 = the board power limit'}
         solarlow: {type: integer, description: 'clock with less surplus, % of normal, 0 = chips off'}
@@ -125,7 +133,9 @@ components:
         mqtturi: {type: string, description: 'mqtt://host:1883 or mqtts://host:8883'}
         mqttuser: {type: string}
         mqttpre: {type: string, description: 'discovery prefix, default homeassistant'}
-        updurl: {type: string, description: 'site checked first for releases (a GitHub-style /releases page); empty = the AxeForge site, then GitHub. Releases must be signed either way'}
+        updurl: {type: string, description: 'your own release address (a GitHub-style /releases page), used with updsrc 3. Releases must be signed either way'}
+        updsrc: {type: integer, description: 'where updates are looked for and downloaded from: 0 the AxeForge site then GitHub, 1 the AxeForge site, 2 GitHub, 3 updurl'}
+        updbeta: {type: boolean, description: also take pre-releases}
         plugon: {type: boolean, description: read the power at the wall from a smart plug}
         plugtype: {type: integer, description: '0 Shelly Gen2+, 1 Shelly Gen1, 2 Tasmota, 3 your own URL with JSON'}
         plughost: {type: string, description: 'the plug''s IP or host name; for type 3 a full http:// URL'}
@@ -189,7 +199,7 @@ paths:
                   hostname: {type: string}
                   ip: {type: string}
                   pmf: {type: boolean, description: 'the Wi-Fi link uses protected management frames (802.11w), which the miner always takes when the router offers them; left out when not on Wi-Fi'}
-                  eth: {type: object, properties: {present: {type: boolean, description: a W5500 adapter answered at boot}, up: {type: boolean}, ip: {type: string}}}
+                  eth: {type: object, properties: {present: {type: boolean, description: a W5500 adapter answered at boot}, up: {type: boolean}, ip: {type: string}, fixed: {type: boolean, description: running on the fixed address}}}
                   weather: {type: object, properties: {valid: {type: boolean}, city: {type: string}, temp: {type: number}, code: {type: integer, description: WMO weather code}, text: {type: string}, isDay: {type: boolean}, feels: {type: number}, humidity: {type: integer}, wind: {type: number}, tmin: {type: number}, tmax: {type: number}, error: {type: string}, days: {type: array, description: today and the next two, items: {type: object, properties: {code: {type: integer}, tmin: {type: number}, tmax: {type: number}}}}}}
                   net: {type: object, description: ICMP ping to the pool in use, properties: {target: {type: string}, rttMs: {type: number}, lossPct: {type: number}}}
                   pools:
@@ -290,15 +300,34 @@ paths:
                   worker: {type: string, description: the worker name this miner submits under}
                   gitSha: {type: string, description: short git commit SHA of the firmware build}
                   buildTime: {type: string, description: firmware compile date and time}
+                  boost: {type: integer, description: 'seconds of boost left, 0 = off'}
+                  wifiFixed: {type: boolean, description: Wi-Fi runs on the fixed address}
+                  wifiTrial: {type: boolean, description: 'a newly entered network has not connected yet; the old one comes back after 2 minutes'}
+                  safeMode: {type: boolean, description: 'started without Ethernet and the extras after 3 crashes in a row at start-up'}
+                  crash:
+                    type: object
+                    description: the last crash on record, empty when there is none
+                    properties:
+                      t: {type: integer, description: 'unix time, 0 without a clock'}
+                      up: {type: integer, description: seconds after start}
+                      task: {type: string}
+                      reason: {type: string}
+                      pc: {type: string}
+                      addr: {type: string}
+                      backtrace: {type: string, description: 'program counters, innermost first, for addr2line'}
+                      freeInternal: {type: integer, description: bytes of internal RAM left at that moment}
+                      version: {type: string}
+                      elf: {type: string, description: start of the SHA-256 of that build's ELF}
                   otaPending: {type: boolean, description: a new firmware is on trial under the OTA guard}
                   update:
                     type: object
-                    description: the self-update from GitHub releases
+                    description: the self-update
                     properties:
                       latest: {type: string, description: 'newest release tag, e.g. v1.4.9; empty until the first check'}
                       newer: {type: boolean, description: the latest release is newer than this firmware}
                       state: {type: string, enum: [idle, checking, downloading, failed]}
                       pct: {type: integer, description: 'download progress, %'}
+                      source: {type: string, description: address the last release was found at}
                       msg: {type: string, description: the last result, for people}
                       auto: {type: boolean, description: auto-update is on}
                   watchdog:
@@ -328,11 +357,15 @@ paths:
                       age: {type: number, description: 'seconds since the last reading, -1 = none'}
                       error: {type: string}
                       jth: {type: number, description: 'J/TH at the wall; left out without a reading'}
+                      wall: {type: number, description: 'W at the wall: the reading, or an estimate from the learned ratio while the plug does not answer'}
+                      efficiency: {type: number, description: '% of the wall power the miner measures itself'}
                   solar:
                     type: object
                     description: solar surplus mode
                     properties:
                       'on': {type: boolean}
+                      type: {type: integer, description: as solartype}
+                      inverter: {type: boolean, description: 'export is what the panels make, not what goes to the grid'}
                       export: {type: number, description: 'W sent to the grid (negative: drawn from it); left out until read'}
                       available: {type: number, description: 'export plus what the miner draws now, W; left out until read'}
                       full: {type: number, description: surplus needed for full power, W}
@@ -551,6 +584,7 @@ paths:
                       chipClock: {type: boolean, description: the chips take a clock of their own (per-chip trimming possible)}
                       priceurlSet: {type: boolean, description: a price URL is saved (it may hold a token, so it is never sent back)}
                       solarurlSet: {type: boolean, description: a solar URL is saved (it may hold a token, so it is never sent back)}
+                      solartokSet: {type: boolean, description: a Home Assistant token is saved (it is never sent back)}
                       mqttpassSet: {type: boolean, description: an MQTT password is saved (never sent back)}
                       jobmsDefault: {type: integer, description: what jobms 0 means on this board}
                       vrSupported: {type: boolean, description: vrhz has an effect on this board}
@@ -610,6 +644,7 @@ paths:
                     apiToken: {type: string, description: Read-only Bearer token for automation/monitoring}
                     priceurl: {type: string, description: your own price URL (pricesrc 1)}
                     solarurl: {type: string, description: 'URL returning JSON with the grid export in W; empty keeps the saved one'}
+                    solartok: {type: string, description: Home Assistant long-lived access token; empty keeps the saved one}
                     mqttpass: {type: string, description: MQTT broker password (write-only); empty keeps the saved one}
                     notifyClear: {type: boolean, description: clear the notification list}
                     overclock: {type: boolean, description: 'true needs confirm as well, and a board with overclock.available; false always works'}
@@ -759,6 +794,55 @@ paths:
         '200':
           description: Metrics
           content: {text/plain: {schema: {type: string}}}
+  /api/boost:
+    post:
+      summary: Full power for some hours, over quiet hours, schedule, solar, heater and price
+      requestBody: {content: {application/json: {schema: {type: object, properties: {hours: {type: integer, minimum: 0, maximum: 12, description: 0 stops it}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Text'}
+        '401': {$ref: '#/components/responses/LoginNeeded'}
+  /api/bests:
+    get:
+      summary: The best share of each day, oldest first, up to 60 days
+      security: []
+      responses:
+        '200':
+          description: List
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {type: object, properties: {day: {type: string, description: '2026-12-23, local time'}, diff: {type: number}}}
+  /api/poolstats:
+    get:
+      summary: What the pools' public pages say about the address in the username (OCEAN, CKPool, Public Pool)
+      description: Starts a read when the last one is older than 10 minutes; ask again while loading is true.
+      security: []
+      responses:
+        '200':
+          description: One entry per enabled pool; figures a pool doesn't give are left out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  loading: {type: boolean}
+                  age: {type: number, description: 'seconds since the last read, -1 = none'}
+                  pools:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        pool: {type: integer, description: 0-based slot}
+                        site: {type: string}
+                        hashrate: {type: number, description: GH/s}
+                        workers: {type: integer}
+                        best: {type: number}
+                        unpaid: {type: number, description: BTC}
+                        nextBlock: {type: number, description: BTC the pool's next block would pay}
+                        link: {type: string}
+                        api: {type: string, description: 'Public Pool only: read this address yourself, its API needs TLS 1.3 and the miner has 1.2'}
+                        error: {type: string}
   /api/dust:
     post:
       summary: The heatsink was cleaned; forget the baseline and learn again
@@ -953,7 +1037,7 @@ paths:
                         rejected: {type: integer}
                         ago: {type: integer, description: 'seconds since it last answered; 0 while online, -1 if not seen since this miner booted'}
     post:
-      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true}, {"sync":"pools"|"display"|"all"}, {"ota_release":true}, {"action":"restart|update|quiet_on|quiet_off|identify|preset_eco|preset_bal|preset_max"}, or {"copy":["quiet","schedule","fan","energy","tune","pool","notify","display"]}'
+      summary: '{"add":"192.168.1.20"}, {"remove":"192.168.1.20"}, {"scan":true}, {"sync":"pools"|"display"|"all"}, {"ota_release":true}, {"action":"restart|update|rollout|stop|boost|boost_off|quiet_on|quiet_off|identify|preset_eco|preset_bal|preset_max"}, or {"copy":["quiet","schedule","fan","energy","tune","pool","notify","display"]}'
       responses:
         '200': {$ref: '#/components/responses/Text'}
   /api/swarm/ota:

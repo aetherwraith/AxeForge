@@ -17,9 +17,11 @@
 
 #include "core/board.h"
 #include "core/board_config.h"
+#include "core/json_util.h"
 #include "core/ota_guard.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "net/http_util.h"
 #include "net/netping.h"
 #include "net/wifi.h"
 
@@ -30,9 +32,9 @@
 
 static const char *TAG = "fwupdate";
 
-// Where releases are looked for, in order: the user's own address if set, then
-// AxeForge's own site, then GitHub (the account there is restricted since
-// December 2026; it stays as the last resort). Each answers
+// Where releases are looked for (settings.update_src): these two in order, only one
+// of them, or the user's own address. The files come from where the release was
+// found. Each answers
 // <repo>/releases/latest with a redirect to .../tag/<tag>, and serves
 // <repo>/releases/download/<tag>/<file>.
 static const char *const SOURCES[] = {
@@ -178,17 +180,27 @@ const char *state_name(State s)
     }
 }
 
-static bool parse_ver(const char *v, int out[3])
+// "1.7.0", "1.7.0-beta.2", "1.7.0-rc.1". The fourth number orders pre-releases
+// before the release they lead up to.
+static bool parse_ver(const char *v, int out[4])
 {
     if (*v == 'v') v++;
-    return sscanf(v, "%d.%d.%d", &out[0], &out[1], &out[2]) == 3;
+    if (sscanf(v, "%d.%d.%d", &out[0], &out[1], &out[2]) != 3) return false;
+    out[3] = 1000000;
+    const char *pre = strchr(v, '-');
+    if (pre) {
+        const char *num = strpbrk(pre, "0123456789");
+        out[3] = !strncmp(pre, "-beta", 5) || !strncmp(pre, "-rc", 3) ? (pre[1] == 'r' ? 1000 : 0) + (num ? atoi(num) % 1000 : 0)
+                                                                      : 1000000;  // "-dev.<sha>": a build of our own
+    }
+    return true;
 }
 
 static bool is_newer(const char *tag, const char *cur)
 {
-    int a[3], b[3];
+    int a[4], b[4];
     if (!parse_ver(tag, a) || !parse_ver(cur, b)) return false;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
         if (a[i] != b[i]) return a[i] > b[i];
     return false;
 }
@@ -243,15 +255,41 @@ static void latest_tag(const char *repo, char *tag, size_t cap)
     if (c) esp_http_client_cleanup(c);
 }
 
+// The newest release with pre-releases counted, from the site's API (GitHub's
+// paths: <site>/api/repos/O/R/releases). "" when it doesn't answer.
+static void newest_tag(const char *repo, char *tag, size_t cap)
+{
+    tag[0] = 0;
+    const char *host = strstr(repo, "://");
+    const char *path = host ? strchr(host + 3, '/') : nullptr;
+    if (!path) return;
+    char url[192];
+    if (strstr(repo, "://github.com/")) snprintf(url, sizeof(url), "https://api.github.com/repos%s/releases?per_page=1", path);
+    else snprintf(url, sizeof(url), "%.*s/api/repos%s/releases?per_page=1", (int) (path - repo), repo, path);
+    char *body = http::get(url, 160 * 1024, 15000);  // the notes and 60-odd files of one release
+    cJSON *j = body ? json_parse(body) : nullptr;
+    free(body);
+    cJSON *t = json_walk(j, "0.tag_name");
+    if (cJSON_IsString(t) && strlen(t->valuestring) < cap && !strpbrk(t->valuestring, "/?#% ")) strcpy(tag, t->valuestring);
+    cJSON_Delete(j);
+}
+
 static void do_check()
 {
     s_info.state = State::Checking;
     char tag[24] = "";
     const char *own = settings::get().update_url;
-    for (int i = -1; i < (int) N_SOURCES && !tag[0]; i++) {
-        const char *repo = i < 0 ? own : SOURCES[i];
-        if (!repo[0]) continue;
+    const uint8_t src = settings::get().update_src;
+    const bool only_own = src == 3 && own[0];
+    for (int i = 0; i < (int) N_SOURCES && !tag[0]; i++) {
+        if (only_own ? i > 0 : (src == 1 || src == 2) && i != src - 1) continue;
+        const char *repo = only_own ? own : SOURCES[i];
         latest_tag(repo, tag, sizeof(tag));
+        if (settings::get().update_beta) {
+            char beta[24];
+            newest_tag(repo, beta, sizeof(beta));
+            if (beta[0] && (!tag[0] || is_newer(beta, tag))) strcpy(tag, beta);
+        }
         if (tag[0]) snprintf(s_repo, sizeof(s_repo), "%s", repo);
     }
     if (!tag[0]) {
@@ -262,12 +300,14 @@ static void do_check()
         return;
     }
     const char *cur = esp_app_get_description()->version;
+    const char *host = strstr(s_repo, "://");
+    host = host ? host + 3 : s_repo;
     bool newer = is_newer(tag, cur);
     portENTER_CRITICAL(&s_info_mux);
     snprintf(s_info.latest, sizeof(s_info.latest), "%s", tag);
     s_info.newer = newer;
-    if (newer) snprintf(s_info.msg, sizeof(s_info.msg), "AxeForge %s is available", tag);
-    else snprintf(s_info.msg, sizeof(s_info.msg), "Up to date (latest release %s)", tag);
+    if (newer) snprintf(s_info.msg, sizeof(s_info.msg), "AxeForge %s is available from %.*s", tag, (int) strcspn(host, "/"), host);
+    else snprintf(s_info.msg, sizeof(s_info.msg), "Up to date (latest release %s on %.*s)", tag, (int) strcspn(host, "/"), host);
     s_info.state = State::Idle;
     portEXIT_CRITICAL(&s_info_mux);
     ESP_LOGI(TAG, "latest release %s, running %s%s (%s)", tag, cur, newer ? ": update available" : "", s_repo);
@@ -472,6 +512,7 @@ static bool auto_ok()
 // Flash writes need a task whose stack is in internal RAM, so the install runs in
 // its own task, made only for it; the periodic check lives on a PSRAM stack.
 static volatile bool s_installing = false;
+static volatile bool s_forget = false;  // the source changed: drop what the old one said
 
 static void install_task(void *)
 {
@@ -507,6 +548,11 @@ static void task(void *)
         if (s_check_req || now_s >= next_s) {
             bool asked = s_check_req;
             s_check_req = false;
+            if (s_forget && !s_installing) {
+                s_forget = false;
+                s_info.latest[0] = s_repo[0] = 0;
+                s_info.newer = false;
+            }
             next_s = now_s + CHECK_EVERY_S;
             if (asked) s_failed_tag[0] = 0;  // a manual check clears the failure
             do_check();
@@ -534,6 +580,14 @@ void check_now()
     s_check_req = true;
     if (s_task) xTaskNotifyGive(s_task);
 }
+
+void source_changed()
+{
+    s_forget = true;
+    s_check_req = true;
+}
+
+const char *source() { return s_repo; }
 
 bool install_now()
 {
