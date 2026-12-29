@@ -359,7 +359,11 @@ static void uart_install_here(void *arg)
     cfg.source_clk = UART_SCLK_DEFAULT;
     uart_param_config(UART, &cfg);
     uart_set_pin(UART, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+#if CONFIG_UART_ISR_IN_IRAM
+    uart_driver_install(UART, 2048, 2048, 0, NULL, ESP_INTR_FLAG_IRAM);
+#else
     uart_driver_install(UART, 2048, 2048, 0, NULL, 0);
+#endif
     // Fire RX ISR as soon as one ASIC frame arrives (instead of 120-byte default)
 #if AF_ASIC_BM1397
     uart_set_rx_full_threshold(UART, 9);
@@ -368,7 +372,7 @@ static void uart_install_here(void *arg)
 #endif
     uart_set_rx_timeout(UART, 2);
     if (arg) {
-        xSemaphoreGive((SemaphoreHandle_t) arg);
+        xTaskNotifyGive((TaskHandle_t) arg);
         vTaskDelete(NULL);
     }
 }
@@ -380,13 +384,11 @@ void uart_init()
     s_pll_lock = xSemaphoreCreateRecursiveMutex();
     // Bind UART1 RX ISR to Core 1 (where result_task/job_task live), away from Core 0 Wi-Fi/LVGL ISRs
     if (xPortGetCoreID() != 1) {
-        SemaphoreHandle_t done = xSemaphoreCreateBinary();
-        if (done && xTaskCreatePinnedToCore(uart_install_here, "uart1_init", 2048, done, 10, NULL, 1) == pdPASS) {
-            xSemaphoreTake(done, portMAX_DELAY);
-            vSemaphoreDelete(done);
+        TaskHandle_t caller = xTaskGetCurrentTaskHandle();
+        if (xTaskCreatePinnedToCore(uart_install_here, "uart1_init", 4096, caller, 10, NULL, 1) == pdPASS) {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             return;
         }
-        if (done) vSemaphoreDelete(done);
     }
     uart_install_here(nullptr);
 }
