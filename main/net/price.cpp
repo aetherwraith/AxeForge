@@ -12,10 +12,12 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 
+#include "core/events.h"
 #include "core/json_util.h"  // depth-limited parse for untrusted JSON
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 static const char *TAG = "price";
@@ -30,7 +32,7 @@ static const char *TAG = "price";
 #define SLOTS_MAX 200         // two days of 15-minute prices
 #define BODY_MAX (24 * 1024)
 
-static TaskHandle_t s_task;
+static int s_job = -1;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 EXT_RAM_BSS_ATTR static float s_slot[SLOTS_MAX];  // ct/kWh
 static uint32_t s_first = 0, s_step = 3600;
@@ -132,84 +134,77 @@ static float slot_now(int *index)
     return p;
 }
 
-static void price_task(void *)
+static uint32_t price_step(bool)
 {
-    uint32_t next_fetch = 0, switched_s = 0;
-    uint8_t last_src = 0xff;
-    char last_zone[sizeof(Settings::price_zone)] = "";
-    char last_url[sizeof(Settings::price_url)] = "", last_path[sizeof(Settings::price_path)] = "";
-    bool was_on = false;
-    while (true) {
-        const Settings &cfg = settings::get();
-        uint32_t up = g_state.uptime_s;
-        if (!cfg.price_on) {
-            was_on = false;
-            s_pause = false;
-            s_have = false;
-            s_now = NAN;
-            s_err[0] = 0;
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30000));
-            continue;
-        }
-        // turned on, or a new source: fetch now, and the first stop needn't wait
-        if (!was_on || cfg.price_src != last_src || strcmp(cfg.price_zone, last_zone) != 0 ||
-            strcmp(cfg.price_url, last_url) != 0 || strcmp(cfg.price_path, last_path) != 0) {
-            was_on = true;
-            last_src = cfg.price_src;
-            snprintf(last_zone, sizeof(last_zone), "%s", cfg.price_zone);
-            snprintf(last_url, sizeof(last_url), "%s", cfg.price_url);
-            snprintf(last_path, sizeof(last_path), "%s", cfg.price_path);
-            s_have = false;
-            s_n = 0;
-            s_now = NAN;
-            next_fetch = 0;
-            switched_s = 0;
-        }
-        bool ec = cfg.price_src == SRC_ENERGY_CHARTS;
-        if (!wifi::connected() || (ec && !g_state.time_synced)) {
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
-            continue;
-        }
-        int idx;
-        bool ran_out = ec && s_have && (slot_now(&idx), idx < 0);
-        if (!s_have || up >= next_fetch || ran_out) {
-            bool ok = ec ? fetch_energy_charts(cfg.price_zone) : fetch_url(cfg.price_url, cfg.price_path);
-            if (ok) {
-                s_have = true;
-                s_fetched_s = up;
-                s_err[0] = 0;
-                next_fetch = up + (ec ? EC_REFRESH_S : URL_REFRESH_S);
-            } else {
-                ESP_LOGW(TAG, "%s", s_err);
-                next_fetch = up + (ec ? RETRY_S : URL_REFRESH_S);
-            }
-        }
-        if (ec) s_now = slot_now(NULL);
-        else if (s_have && up - s_fetched_s > URL_STALE_S) s_now = NAN;
+    static uint32_t next_fetch = 0, switched_s = 0;
+    static uint8_t last_src = 0xff;
+    static char last_zone[sizeof(Settings::price_zone)] = "";
+    static char last_url[sizeof(Settings::price_url)] = "", last_path[sizeof(Settings::price_path)] = "";
+    static bool was_on = false;
 
-        // no price means mining: a dead price feed must never stop the miner for good
-        bool want = !isnan(s_now) && s_now > cfg.price_max;
-        if (want != s_pause && (!switched_s || up - switched_s >= MIN_SWITCH_S)) {
-            s_pause = want;
-            switched_s = up;
-            ESP_LOGW(TAG, "price %.2f, limit %.2f: %s mining", s_now, cfg.price_max, want ? "stopping" : "resuming");
-        }
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(60000));
+    const Settings &cfg = settings::get();
+    uint32_t up = g_state.uptime_s;
+    if (!cfg.price_on) {
+        was_on = false;
+        s_pause = false;
+        s_have = false;
+        s_now = NAN;
+        s_err[0] = 0;
+        return netpoller::SLEEP_FOREVER;
     }
+    // turned on, or a new source: fetch now, and the first stop needn't wait
+    if (!was_on || cfg.price_src != last_src || strcmp(cfg.price_zone, last_zone) != 0 ||
+        strcmp(cfg.price_url, last_url) != 0 || strcmp(cfg.price_path, last_path) != 0) {
+        was_on = true;
+        last_src = cfg.price_src;
+        snprintf(last_zone, sizeof(last_zone), "%s", cfg.price_zone);
+        snprintf(last_url, sizeof(last_url), "%s", cfg.price_url);
+        snprintf(last_path, sizeof(last_path), "%s", cfg.price_path);
+        s_have = false;
+        s_n = 0;
+        s_now = NAN;
+        next_fetch = 0;
+        switched_s = 0;
+    }
+    bool ec = cfg.price_src == SRC_ENERGY_CHARTS;
+    if (!wifi::connected() || (ec && !g_state.time_synced)) return 10000;
+
+    int idx;
+    bool ran_out = ec && s_have && (slot_now(&idx), idx < 0);
+    if (!s_have || up >= next_fetch || ran_out) {
+        bool ok = ec ? fetch_energy_charts(cfg.price_zone) : fetch_url(cfg.price_url, cfg.price_path);
+        if (ok) {
+            s_have = true;
+            s_fetched_s = up;
+            s_err[0] = 0;
+            next_fetch = up + (ec ? EC_REFRESH_S : URL_REFRESH_S);
+        } else {
+            ESP_LOGW(TAG, "%s", s_err);
+            next_fetch = up + (ec ? RETRY_S : URL_REFRESH_S);
+        }
+    }
+    if (ec) s_now = slot_now(NULL);
+    else if (s_have && up - s_fetched_s > URL_STALE_S) s_now = NAN;
+
+    // no price means mining: a dead price feed must never stop the miner for good
+    bool want = !isnan(s_now) && s_now > cfg.price_max;
+    if (want != s_pause && (!switched_s || up - switched_s >= MIN_SWITCH_S)) {
+        s_pause = want;
+        switched_s = up;
+        ESP_LOGW(TAG, "price %.2f, limit %.2f: %s mining", s_now, cfg.price_max, want ? "stopping" : "resuming");
+    }
+    return 60000;
 }
 
 namespace price {
 
 void start()
 {
-    // PSRAM stack: this task only does HTTP, never flash writes
-    xTaskCreatePinnedToCoreWithCaps(price_task, "price", 8192, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    s_job = netpoller::add("price", price_step, 3000);
+    events::on_settings(events::DOM_PRICE, [](uint32_t) { refresh_now(); });
 }
 
-void refresh_now()
-{
-    if (s_task) xTaskNotifyGive(s_task);
-}
+void refresh_now() { netpoller::wake(s_job); }
 
 bool want_pause() { return s_pause && !boost::active(); }
 

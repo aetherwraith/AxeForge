@@ -1044,29 +1044,55 @@ static void pool_task(void *arg)
     }
 }
 
+static void spawn_pool(Pool &p)
+{
+    if (p.task) return;
+    char name[12];
+    snprintf(name, sizeof(name), "pool%d", p.idx);
+    // SV2 handshake (secp256k1) needs a deep stack; keep it in PSRAM so
+    // internal RAM stays free for DMA. Pool tasks never touch flash.
+    xTaskCreatePinnedToCoreWithCaps(pool_task, name, 12288, &p, 5, &p.task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+}
+
 namespace pools {
 
 void start()
 {
+    const Settings &s = settings::get();
     for (int i = 0; i < AF_MAX_POOLS; i++) {
         Pool &p = s_pools[i];
         p.idx = i;
         p.lock = xSemaphoreCreateMutex();
         p.io = xSemaphoreCreateMutex();
-        char name[12];
-        snprintf(name, sizeof(name), "pool%d", i);
-        // SV2 handshake (secp256k1) needs a deep stack; keep it in PSRAM so
-        // internal RAM stays free for DMA. Pool tasks never touch flash.
-        xTaskCreatePinnedToCoreWithCaps(pool_task, name, 12288, &p, 5, &p.task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+        const PoolCfg &cfg = s.pools[i];
+        g_state.pools[i].enabled = cfg.enabled && cfg.url[0] && cfg.user[0];
+        g_state.pools[i].proto = (uint8_t) cfg.proto;
+        strncpy(g_state.pools[i].host, cfg.url, sizeof(g_state.pools[i].host) - 1);
+        if (cfg.enabled && cfg.url[0]) {
+            spawn_pool(p);
+        } else {
+            set_status(p, cfg.enabled ? "Missing host or worker" : "Disabled");
+        }
     }
 }
 
 void reconfigure()
 {
+    const Settings &s = settings::get();
     for (auto &p : s_pools) {
         p.standard = false;
         p.restart = true;
-        if (p.task) xTaskNotifyGive(p.task);
+        const PoolCfg &cfg = s.pools[p.idx];
+        if (!p.task && cfg.enabled && cfg.url[0]) {
+            spawn_pool(p);
+        } else if (!p.task) {
+            g_state.pools[p.idx].enabled = false;
+            g_state.pools[p.idx].proto = (uint8_t) cfg.proto;
+            strncpy(g_state.pools[p.idx].host, cfg.url, sizeof(g_state.pools[p.idx].host) - 1);
+            set_status(p, cfg.enabled ? "Missing host or worker" : "Disabled");
+        } else {
+            xTaskNotifyGive(p.task);
+        }
     }
 }
 

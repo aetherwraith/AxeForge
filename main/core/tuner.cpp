@@ -148,20 +148,14 @@ static void note(const char *fmt, float a = 0, float b = 0)
 // quiet hours, solar and heater pause the search and the watch; the tuned point stays saved
 static bool should_abort()
 {
-    // Fault: the chips are cut, or being brought back up by the monitor's retry (powered
-    // before they are counted); a search measuring then saw a chain that wasn't running
+    // Fault/Overheat/Paused: chips are cut or recovering; abort any climb/watch immediately
     return s_restart || !settings::get().autotune || !board::is_powered() || throttle::pct() < 100 ||
-           g_state.status == SysStatus::Fault;
+           g_state.status == SysStatus::Fault || g_state.status == SysStatus::Overheat ||
+           g_state.status == SysStatus::Paused;
 }
 
-// The input power the tuner may use: the board's limit, or the user's cap below it.
-static float power_ceiling()
-{
-    const Settings &cfg = settings::get();
-    float lim = gates::max_power();
-    if (cfg.tune_goal == GOAL_POWER_CAP && cfg.power_cap_w > 0 && cfg.power_cap_w < lim) lim = cfg.power_cap_w;
-    return lim;
-}
+// Unified ceilings live in core/gates.cpp so monitor and tuner never disagree.
+static float power_ceiling() { return gates::effective_power_ceil(); }
 
 // From the chips' own power where the regulator reports it: input power also
 // carries the fans, whose speed changes between steps more than one clock step does.
@@ -210,18 +204,8 @@ static bool apply(uint16_t freq, uint16_t mv)
     return ok;
 }
 
-static float chip_ceiling()
-{
-    uint8_t c = settings::get().tuner_chip_c;
-    return (c >= 40 && c < CONFIG_AF_MAX_CHIP_TEMP) ? (float) c : (float) CONFIG_AF_MAX_CHIP_TEMP;
-}
-
-static float vr_ceiling()
-{
-    uint8_t c = settings::get().tuner_vr_c;
-    float board_vr = board::limits().vr_ceil_c;
-    return (c >= 50 && (float) c < board_vr) ? (float) c : board_vr;
-}
+static float chip_ceiling() { return gates::effective_chip_ceil(); }
+static float vr_ceiling() { return gates::effective_vr_ceil(); }
 
 static Result measure(int warmup_s, int window_s, float max_err, float max_chip_err)
 {

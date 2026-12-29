@@ -23,6 +23,7 @@
 #include "core/state.h"
 #include "net/http_util.h"
 #include "net/netping.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 #include "mbedtls/base64.h"
@@ -537,56 +538,53 @@ static void spawn_install()
     }
 }
 
-static TaskHandle_t s_task;
+static int s_job = -1;
 
-static void task(void *)
+static uint32_t fwupdate_step(bool)
 {
-    int64_t next_s = FIRST_CHECK_S;
-    while (true) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wifi::connected() ? 15000 : 2000));
-        int64_t now_s = esp_timer_get_time() / 1000000;
-        if (!wifi::connected() || s_installing) continue;
-        if (s_check_req || now_s >= next_s) {
-            bool asked = s_check_req;
-            s_check_req = false;
-            if (s_forget && !s_installing) {
-                s_forget = false;
-                s_info.latest[0] = s_repo[0] = 0;
-                s_info.newer = false;
-            }
-            next_s = now_s + CHECK_EVERY_S;
-            if (asked) s_failed_tag[0] = 0;  // a manual check clears the failure
-            do_check();
-            if (auto_ok()) {
-                ESP_LOGW(TAG, "auto-update on: installing %s", s_info.latest);
-                spawn_install();
-            }
+    static int64_t next_s = FIRST_CHECK_S;
+    if (!wifi::connected() || s_installing) return 2000;
+    int64_t now_s = esp_timer_get_time() / 1000000;
+    if (s_check_req || now_s >= next_s) {
+        bool asked = s_check_req;
+        s_check_req = false;
+        if (s_forget && !s_installing) {
+            s_forget = false;
+            s_info.latest[0] = s_repo[0] = 0;
+            s_info.newer = false;
         }
-        if (s_install_req) {
-            s_install_req = false;
-            if (!s_info.newer) do_check();
-            if (s_info.newer) spawn_install();
+        next_s = now_s + CHECK_EVERY_S;
+        if (asked) s_failed_tag[0] = 0;  // a manual check clears the failure
+        do_check();
+        if (auto_ok()) {
+            ESP_LOGW(TAG, "auto-update on: installing %s", s_info.latest);
+            spawn_install();
         }
     }
+    if (s_install_req) {
+        s_install_req = false;
+        if (!s_info.newer) do_check();
+        if (s_info.newer) spawn_install();
+    }
+    return 15000;
 }
 
 void start()
 {
-    // the check only talks HTTPS: its stack can be in PSRAM, as the other web clients'
-    xTaskCreateWithCaps(task, "fwupdate", 8192, NULL, 2, &s_task, MALLOC_CAP_SPIRAM);
+    s_job = netpoller::add("fwupdate", fwupdate_step, 2000);
 }
 
 void check_now()
 {
     s_check_req = true;
-    if (s_task) xTaskNotifyGive(s_task);
+    netpoller::wake(s_job);
 }
 
 void source_changed()
 {
     s_forget = true;
     s_check_req = true;
-    if (s_task) xTaskNotifyGive(s_task);
+    netpoller::wake(s_job);
 }
 
 const char *source() { return s_repo; }
@@ -596,7 +594,7 @@ bool install_now()
     if (s_installing || s_info.state == State::Checking) return false;
     if (!s_info.newer) return false;
     s_install_req = true;
-    if (s_task) xTaskNotifyGive(s_task);
+    netpoller::wake(s_job);
     return true;
 }
 

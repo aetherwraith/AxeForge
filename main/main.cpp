@@ -24,6 +24,7 @@
 #include "core/monitor.h"
 #include "core/dust.h"
 #include "core/energy.h"
+#include "core/events.h"
 #include "core/ota_guard.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -34,6 +35,7 @@
 #include "mining/stats.h"
 #include "net/eth.h"
 #include "net/fwupdate.h"
+#include "net/netpoller.h"
 #include "net/notify.h"
 #include "net/otp.h"
 #include "net/price.h"
@@ -218,7 +220,7 @@ extern "C" void app_main(void)
     const bool safe = crashlog::safe_mode();
     if (safe) incidents::add(incidents::Fault, "Safe mode: it kept crashing at start-up");
     if (!safe || !cfg.wifi_ssid[0]) eth::start();  // Ethernet stays when it is the only way in
-    captive::start();
+    // captive DNS starts lazily inside wifi.cpp only when SetupAP turns on
     notify::start();
     bap::start();
     swarm::start();
@@ -235,6 +237,10 @@ extern "C" void app_main(void)
         proxy::start();
     }
     fwupdate::start();
+    netpoller::start();
+    events::on_settings(events::DOM_ETH, [](uint32_t) { wifi::eth_changed(); });
+    events::on_settings(events::DOM_POOLS, [](uint32_t) { pools::reconfigure(); });
+    events::on_settings(events::DOM_TUNING, [](uint32_t) { if (settings::get().autotune) tuner::restart(); });
 
     if (e != board::Error::None) {
         g_state.status = SysStatus::Fault;

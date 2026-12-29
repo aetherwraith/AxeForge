@@ -10,9 +10,11 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 
+#include "core/events.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/notify.h"
 #include "net/wifi.h"
 #include "core/json_util.h"  // depth-limited parse for untrusted JSON
@@ -22,7 +24,7 @@ static const char *TAG = "mempool";
 #define POLL_S 60
 #define BLOCKS_MAX (48 * 1024)
 
-static TaskHandle_t s_task;
+static int s_job = -1;
 
 static inline double num(cJSON *o, const char *k) { return json_num(o, k); }
 
@@ -143,75 +145,65 @@ static void fetch_price(http::Session &hs, const char *base, MempoolState &m)
     m.price_s = g_state.uptime_s;
 }
 
-static void mempool_task(void *)
+static uint32_t mempool_step(bool)
 {
     // Work on a copy so the UI never sees a half-updated set.
     static EXT_RAM_BSS_ATTR MempoolState next;
-    // HTTPS checks the certificate's dates: wait for the clock (the weather task
-    // syncs it) rather than failing the first fetch on a 1970 clock
-    for (int i = 0; i < 30 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(1000));
-    while (true) {
-        const Settings &cfg = settings::get();
-        uint32_t wait = POLL_S;
-        if (!cfg.mempool_on) {
-            g_state.mempool.valid = false;
-            snprintf(g_state.mempool.error, sizeof(g_state.mempool.error), "Mempool feed disabled");
-            wait = 3600;
-        } else if (wifi::connected()) {
-            http::Session hs;
-            next = g_state.mempool;
-            bool ok = fetch_blocks(hs, cfg.mempool_url, next);
-            ok = fetch_projected(hs, cfg.mempool_url, next) && ok;
-            if (!next.price_s || g_state.uptime_s - next.price_s >= 600) fetch_price(hs, cfg.mempool_url, next);
-            if (ok) {
-                next.valid = true;
-                next.updated_s = g_state.uptime_s;
-                next.error[0] = 0;
-                g_state.mempool = next;
-                ESP_LOGI(TAG, "tip %lu, next block ~%.1f sat/vB", (unsigned long) next.mined[0].height, next.next[0].median_fee);
-                static bool s_fee_alerted = false;
-                if (cfg.mempool_fee_alert > 0 && next.fee_fast > 0) {
-                    if (!s_fee_alerted && next.fee_fast <= cfg.mempool_fee_alert) {
-                        notify::post(NOTIFY_MEMPOOL, "Mempool fast fee dropped to %.1f sat/vB (<= %u)",
-                                     next.fee_fast, cfg.mempool_fee_alert);
-                        s_fee_alerted = true;
-                    } else if (s_fee_alerted && next.fee_fast > cfg.mempool_fee_alert * 1.25f + 2.0f) {
-                        s_fee_alerted = false;
-                    }
-                } else {
-                    s_fee_alerted = false;
-                }
-                static uint32_t s_last_pool_h = 0;
-                if (next.mined[0].height > 0) {
-                    if (s_last_pool_h == 0) {
-                        s_last_pool_h = next.mined[0].height;
-                    } else if (next.mined[0].height > s_last_pool_h) {
-                        s_last_pool_h = next.mined[0].height;
-                        if (cfg.mempool_pool_alert[0] && strcasestr(next.mined[0].pool, cfg.mempool_pool_alert)) {
-                            notify::post(NOTIFY_MEMPOOL, "Block #%lu mined by %s (%.2f BTC fees)",
-                                         (unsigned long) next.mined[0].height, next.mined[0].pool, next.mined[0].fees_btc);
-                        }
-                    }
-                }
-            } else {
-                snprintf(g_state.mempool.error, sizeof(g_state.mempool.error), "Can't reach %.30s", cfg.mempool_url);
-                wait = 20;
+    const Settings &cfg = settings::get();
+    if (!cfg.mempool_on) {
+        g_state.mempool.valid = false;
+        snprintf(g_state.mempool.error, sizeof(g_state.mempool.error), "Mempool feed disabled");
+        return netpoller::SLEEP_FOREVER;
+    }
+    if (!wifi::connected()) return 5000;
+    if (time(nullptr) < 1700000000 && g_state.uptime_s < 30) return 2000;
+
+    http::Session hs;
+    next = g_state.mempool;
+    bool ok = fetch_blocks(hs, cfg.mempool_url, next);
+    ok = fetch_projected(hs, cfg.mempool_url, next) && ok;
+    if (!next.price_s || g_state.uptime_s - next.price_s >= 600) fetch_price(hs, cfg.mempool_url, next);
+    if (ok) {
+        next.valid = true;
+        next.updated_s = g_state.uptime_s;
+        next.error[0] = 0;
+        g_state.mempool = next;
+        ESP_LOGI(TAG, "tip %lu, next block ~%.1f sat/vB", (unsigned long) next.mined[0].height, next.next[0].median_fee);
+        static bool s_fee_alerted = false;
+        if (cfg.mempool_fee_alert > 0 && next.fee_fast > 0) {
+            if (!s_fee_alerted && next.fee_fast <= cfg.mempool_fee_alert) {
+                notify::post(NOTIFY_MEMPOOL, "Mempool fast fee dropped to %.1f sat/vB (<= %u)",
+                             next.fee_fast, cfg.mempool_fee_alert);
+                s_fee_alerted = true;
+            } else if (s_fee_alerted && next.fee_fast > cfg.mempool_fee_alert * 1.25f + 2.0f) {
+                s_fee_alerted = false;
             }
         } else {
-            wait = 5;
+            s_fee_alerted = false;
         }
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait * 1000));
+        static uint32_t s_last_pool_h = 0;
+        if (next.mined[0].height > 0) {
+            if (s_last_pool_h == 0) {
+                s_last_pool_h = next.mined[0].height;
+            } else if (next.mined[0].height > s_last_pool_h) {
+                s_last_pool_h = next.mined[0].height;
+                if (cfg.mempool_pool_alert[0] && strcasestr(next.mined[0].pool, cfg.mempool_pool_alert)) {
+                    notify::post(NOTIFY_MEMPOOL, "Block #%lu mined by %s (%.2f BTC fees)",
+                                 (unsigned long) next.mined[0].height, next.mined[0].pool, next.mined[0].fees_btc);
+                }
+            }
+        }
+        return POLL_S * 1000u;
     }
+    snprintf(g_state.mempool.error, sizeof(g_state.mempool.error), "Can't reach %.30s", cfg.mempool_url);
+    return 20000;
 }
 
 namespace mempool {
 void start()
 {
-    // PSRAM stack: this task only does HTTP, never flash writes
-    xTaskCreatePinnedToCoreWithCaps(mempool_task, "mempool", 8192, NULL, 3, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    s_job = netpoller::add("mempool", mempool_step, 2000);
+    events::on_settings(events::DOM_MEMPOOL, [](uint32_t) { refresh_now(); });
 }
-void refresh_now()
-{
-    if (s_task) xTaskNotifyGive(s_task);
-}
+void refresh_now() { netpoller::wake(s_job); }
 }

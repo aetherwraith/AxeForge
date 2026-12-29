@@ -21,6 +21,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/ble_setup.h"
+#include "net/captive.h"
 #include "net/eth.h"
 #include "net/http_util.h"
 #include "net/staticip.h"
@@ -164,6 +165,7 @@ static void setup_ap_task(void *)
     esp_wifi_set_config(WIFI_IF_AP, &ap);
     strncpy(g_state.ap_ssid, (char *) ap.ap.ssid, sizeof(g_state.ap_ssid) - 1);
     s_setup = true;
+    captive::start();  // lazy DNS responder: runs only while SetupAP is up
     g_state.status = SysStatus::SetupAP;
     ESP_LOGW(TAG, "setup AP %s up at 192.168.4.1 (%s)", g_state.ap_ssid,
              g_state.ap_pass[0] ? "WPA2, password on the screen" : "open");

@@ -11,12 +11,14 @@
 
 #include "core/board.h"
 #include "core/boost.h"
+#include "core/events.h"
 #include "core/gates.h"
 #include "core/incidents.h"
 #include "core/json_util.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 static const char *TAG = "solar";
@@ -26,7 +28,7 @@ static const char *TAG = "solar";
 #define MIN_SWITCH_S 300  // at least this long between full and low
 #define BODY_MAX (16 * 1024)
 
-static TaskHandle_t s_task;
+static int s_job = -1;
 static float s_export = NAN;   // W sent to the grid (negative: drawn from it)
 static float s_avail = NAN;    // export plus what the miner draws now
 static uint32_t s_read_s = 0;  // uptime of the last good reading
@@ -162,67 +164,57 @@ static bool fetch(http::Session &hs, const Settings &c)
     return true;
 }
 
-static void solar_task(void *)
+static uint32_t solar_step(bool)
 {
-    uint32_t switched_s = 0;
-    http::Session hs;
-    while (true) {
-        const Settings &c = settings::get();
-        if (!c.solar_on || !configured(c)) {
-            hs.reset();
-            s_low = false;
-            s_export = s_avail = NAN;
-            s_read_s = 0;
-            s_err[0] = 0;
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            continue;
-        }
-        if (!wifi::connected()) {
-            hs.reset();
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
-            continue;
-        }
-        const uint32_t up = g_state.uptime_s;
-        if (fetch(hs, c)) {
-            s_read_s = up ? up : 1;
-            s_err[0] = 0;
-        } else {
-            ESP_LOGW(TAG, "%s", s_err);
-        }
-        const bool fresh = s_read_s && up - s_read_s < STALE_S;
-        if (!fresh) s_export = NAN;
-        // the meter already counts what the miner draws: add it back to get what
-        // would be there for it
-        const float draw = board::is_powered() && !isnan(g_state.pin) ? g_state.pin : 0;
-        // (an inverter only knows what the panels make: the house comes off that)
-        s_avail = !fresh ? NAN : source().inverter ? fmaxf(0, s_export - c.solar_base_w) : s_export + draw;
-        const float full = full_w();
-        const bool want_low = fresh && (s_low ? s_avail < full : s_avail < full * 0.9f);  // 10 % hysteresis
-        if (want_low != s_low && (!switched_s || up - switched_s >= MIN_SWITCH_S)) {
-            s_low = want_low;
-            switched_s = up;
-            ESP_LOGW(TAG, "%.0f W surplus for a %.0f W miner: %s", s_avail, full,
-                     want_low ? (c.solar_low_pct ? "reduced clock" : "chips off") : "full power");
-            if (want_low)
-                incidents::add(incidents::Pause, "Solar: %.0f W surplus, %s", s_avail,
-                               c.solar_low_pct ? "reduced clock" : "chips off");
-        }
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_S * 1000));
+    static uint32_t switched_s = 0;
+    static http::Session hs;
+    const Settings &c = settings::get();
+    if (!c.solar_on || !configured(c)) {
+        hs.reset();
+        s_low = false;
+        s_export = s_avail = NAN;
+        s_read_s = 0;
+        s_err[0] = 0;
+        return netpoller::SLEEP_FOREVER;
     }
+    if (!wifi::connected()) {
+        hs.reset();
+        return 10000;
+    }
+    const uint32_t up = g_state.uptime_s;
+    if (fetch(hs, c)) {
+        s_read_s = up ? up : 1;
+        s_err[0] = 0;
+    } else {
+        ESP_LOGW(TAG, "%s", s_err);
+    }
+    const bool fresh = s_read_s && up - s_read_s < STALE_S;
+    if (!fresh) s_export = NAN;
+    const float draw = board::is_powered() && !isnan(g_state.pin) ? g_state.pin : 0;
+    s_avail = !fresh ? NAN : source().inverter ? fmaxf(0, s_export - c.solar_base_w) : s_export + draw;
+    const float full = full_w();
+    const bool want_low = fresh && (s_low ? s_avail < full : s_avail < full * 0.9f);  // 10 % hysteresis
+    if (want_low != s_low && (!switched_s || up - switched_s >= MIN_SWITCH_S)) {
+        s_low = want_low;
+        switched_s = up;
+        ESP_LOGW(TAG, "%.0f W surplus for a %.0f W miner: %s", s_avail, full,
+                 want_low ? (c.solar_low_pct ? "reduced clock" : "chips off") : "full power");
+        if (want_low)
+            incidents::add(incidents::Pause, "Solar: %.0f W surplus, %s", s_avail,
+                           c.solar_low_pct ? "reduced clock" : "chips off");
+    }
+    return POLL_S * 1000u;
 }
 
 namespace solar {
 
 void start()
 {
-    // PSRAM stack: HTTP only, no flash writes (the monitor writes the History)
-    xTaskCreatePinnedToCoreWithCaps(solar_task, "solar", 8192, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    s_job = netpoller::add("solar", solar_step, 3000);
+    events::on_settings(events::DOM_SOLAR, [](uint32_t) { refresh_now(); });
 }
 
-void refresh_now()
-{
-    if (s_task) xTaskNotifyGive(s_task);
-}
+void refresh_now() { netpoller::wake(s_job); }
 
 uint8_t clock_pct()
 {

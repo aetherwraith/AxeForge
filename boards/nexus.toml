@@ -8,6 +8,7 @@ keep_stock_nvs = true
 [asic]
 chip = "bm1373"
 count = 4
+min_freq_mhz = 300
 bm1373_shufps_init = true # init as the stock firmware does (shufps); the Naja uses bitaxe's
 diff_min = 1024           # about three BM1370s' worth of hashing per chip (shufps' Q1373 values)
 diff_max = 4096

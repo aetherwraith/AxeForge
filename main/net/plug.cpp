@@ -10,10 +10,12 @@
 #include "freertos/task.h"
 
 #include "core/board.h"
+#include "core/events.h"
 #include "core/json_util.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 static const char *TAG = "plug";
@@ -26,7 +28,7 @@ static const char *TAG = "plug";
 #define STALE_S 60
 #define BODY_MAX (8 * 1024)
 
-static TaskHandle_t s_task;
+static int s_job = -1;
 static float s_w = NAN;
 static uint32_t s_read_s = 0;
 static char s_err[64] = "";
@@ -72,78 +74,75 @@ static void learn(float wall_w)
     if (s_samples < 10000) s_samples++;
 }
 
-static void plug_task(void *)
+static uint32_t plug_step(bool)
 {
-    int misses = 0;
-    http::Session hs;
-    char last_url[160] = "";
-    s_ratio = settings::get().plug_ratio;
-    s_key = plug_key(settings::get());
-    while (true) {
-        const Settings &c = settings::get();
-        if (plug_key(c) != s_key) {  // another plug: learn again
-            s_key = plug_key(c);
-            s_ratio = 0;
-            s_samples = 0;
-        }
-        if (!c.plug_on || !c.plug_host[0]) {
-            hs.reset();
-            last_url[0] = 0;
-            s_w = NAN;
-            s_read_s = 0;
-            s_err[0] = 0;
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            continue;
-        }
-        if (!wifi::connected()) {
-            hs.reset();
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
-            continue;
-        }
-        char url[160];
-        const char *path;
-        where(c, url, sizeof(url), &path);
-        if (strcmp(url, last_url) != 0) {
-            hs.reset();
-            snprintf(last_url, sizeof(last_url), "%s", url);
-        }
-        char *body = hs.get(url, BODY_MAX, 5000, true);
-        const bool answered = body != nullptr;
-        if (!body) {
-            snprintf(s_err, sizeof(s_err), "The plug didn't answer");
-        } else {
-            cJSON *j = json_parse(body);
-            free(body);
-            float v = json_number(json_walk(j, path));
-            cJSON_Delete(j);
-            if (isnan(v) || v < 0 || v > 20000) {
-                snprintf(s_err, sizeof(s_err), "No watts at \"%.40s\"", path);
-            } else {
-                s_w = v;
-                learn(v);
-                s_read_s = g_state.uptime_s;
-                s_err[0] = 0;
-            }
-        }
-        if (s_err[0]) ESP_LOGD(TAG, "%s", s_err);
-        misses = answered ? 0 : misses + 1;
-        const int wait_s = misses >= OFFLINE_MISSES ? OFFLINE_POLL_S : POLL_S;
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_s * 1000));
+    static int misses = 0;
+    static http::Session hs;
+    static char last_url[160] = "";
+    static bool inited = false;
+    const Settings &c = settings::get();
+    if (!inited) {
+        inited = true;
+        s_ratio = c.plug_ratio;
+        s_key = plug_key(c);
     }
+    if (plug_key(c) != s_key) {  // another plug: learn again
+        s_key = plug_key(c);
+        s_ratio = 0;
+        s_samples = 0;
+    }
+    if (!c.plug_on || !c.plug_host[0]) {
+        hs.reset();
+        last_url[0] = 0;
+        s_w = NAN;
+        s_read_s = 0;
+        s_err[0] = 0;
+        return netpoller::SLEEP_FOREVER;
+    }
+    if (!wifi::connected()) {
+        hs.reset();
+        return 10000;
+    }
+    char url[160];
+    const char *path;
+    where(c, url, sizeof(url), &path);
+    if (strcmp(url, last_url) != 0) {
+        hs.reset();
+        snprintf(last_url, sizeof(last_url), "%s", url);
+    }
+    char *body = hs.get(url, BODY_MAX, 5000, true);
+    const bool answered = body != nullptr;
+    if (!body) {
+        snprintf(s_err, sizeof(s_err), "The plug didn't answer");
+    } else {
+        cJSON *j = json_parse(body);
+        free(body);
+        float v = json_number(json_walk(j, path));
+        cJSON_Delete(j);
+        if (isnan(v) || v < 0 || v > 20000) {
+            snprintf(s_err, sizeof(s_err), "No watts at \"%.40s\"", path);
+        } else {
+            s_w = v;
+            learn(v);
+            s_read_s = g_state.uptime_s;
+            s_err[0] = 0;
+        }
+    }
+    if (s_err[0]) ESP_LOGD(TAG, "%s", s_err);
+    misses = answered ? 0 : misses + 1;
+    const int wait_s = misses >= OFFLINE_MISSES ? OFFLINE_POLL_S : POLL_S;
+    return (uint32_t) wait_s * 1000u;
 }
 
 namespace plug {
 
 void start()
 {
-    // PSRAM stack: HTTP only, no flash writes
-    xTaskCreatePinnedToCoreWithCaps(plug_task, "plug", 8192, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    s_job = netpoller::add("plug", plug_step, 3000);
+    events::on_settings(events::DOM_PLUG, [](uint32_t) { refresh_now(); });
 }
 
-void refresh_now()
-{
-    if (s_task) xTaskNotifyGive(s_task);
-}
+void refresh_now() { netpoller::wake(s_job); }
 
 float watts()
 {

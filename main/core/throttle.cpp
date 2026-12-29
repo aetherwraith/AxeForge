@@ -6,6 +6,8 @@
 #include "core/sched.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "hw/purifier.h"
+#include "net/price.h"
 #include "net/solar.h"
 #include "net/swarm.h"
 
@@ -63,6 +65,32 @@ const char *why()
     const char *w = s_why;
     portEXIT_CRITICAL(&s_mux);
     return w;
+}
+
+bool want_pause(const char **reason)
+{
+    if (purifier::want_off()) {
+        if (reason) *reason = "purifier";
+        return true;
+    }
+    if (boost::active()) {
+        if (reason) *reason = "";
+        return false;
+    }
+    if (price::want_pause()) {
+        if (reason) *reason = "price";
+        return true;
+    }
+    if (solar::want_pause()) {
+        if (reason) *reason = "solar";
+        return true;
+    }
+    if (sched::want_pause()) {
+        if (reason) *reason = "schedule";
+        return true;
+    }
+    if (reason) *reason = "";
+    return false;
 }
 
 }

@@ -55,13 +55,18 @@ static int build_reply(uint8_t *buf, int len, int cap)
     return p + 16;
 }
 
+static TaskHandle_t s_task = nullptr;
+
 static void dns_task(void *)
 {
     int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s < 0) {
         ESP_LOGE(TAG, "socket failed");
+        s_task = nullptr;
         vTaskDeleteWithCaps(NULL);
     }
+    struct timeval tv = {2, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(DNS_PORT);
@@ -69,10 +74,11 @@ static void dns_task(void *)
     if (bind(s, (sockaddr *) &addr, sizeof(addr)) != 0) {
         ESP_LOGE(TAG, "bind :53 failed");
         close(s);
+        s_task = nullptr;
         vTaskDeleteWithCaps(NULL);
     }
     uint8_t buf[512];
-    while (true) {
+    while (wifi::in_setup_mode()) {
         sockaddr_in from;
         socklen_t fl = sizeof(from);
         int n = recvfrom(s, buf, sizeof(buf), 0, (sockaddr *) &from, &fl);
@@ -80,9 +86,16 @@ static void dns_task(void *)
         int out = build_reply(buf, n, sizeof(buf));
         if (out > 0) sendto(s, buf, out, 0, (sockaddr *) &from, fl);
     }
+    close(s);
+    s_task = nullptr;
+    vTaskDeleteWithCaps(NULL);
 }
 
 namespace captive {
-// PSRAM stack: sockets only
-void start() { xTaskCreatePinnedToCoreWithCaps(dns_task, "dns", 3072, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM); }
+// Spawned lazily only while SetupAP is active; exits once Wi-Fi connects.
+void start()
+{
+    if (s_task || !wifi::in_setup_mode()) return;
+    xTaskCreatePinnedToCoreWithCaps(dns_task, "dns", 3072, NULL, 3, &s_task, 0, MALLOC_CAP_SPIRAM);
+}
 }

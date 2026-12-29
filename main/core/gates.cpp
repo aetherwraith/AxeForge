@@ -59,4 +59,26 @@ float max_power()
     return stock_max_power() * (active() ? 1.0f + env_power_pct() / 100.0f : 1.0f);
 }
 
+float effective_chip_ceil()
+{
+    uint8_t c = settings::get().tuner_chip_c;
+    return (c >= 40 && c < CONFIG_AF_MAX_CHIP_TEMP) ? (float) c : (float) CONFIG_AF_MAX_CHIP_TEMP;
+}
+
+float effective_vr_ceil()
+{
+    uint8_t c = settings::get().tuner_vr_c;
+    float board_vr = board::limits().vr_ceil_c;
+    return (c >= 50 && (float) c < board_vr) ? (float) c : board_vr;
+}
+
+float effective_power_ceil()
+{
+    const Settings &cfg = settings::get();
+    float lim = max_power();
+    // tune_goal == 1 is GOAL_POWER_CAP
+    if (cfg.tune_goal == 1 && cfg.power_cap_w > 0 && cfg.power_cap_w < lim) lim = cfg.power_cap_w;
+    return lim;
+}
+
 }

@@ -13,6 +13,7 @@
 #include "core/fancurve.h"
 #include "core/json_util.h"
 #include "core/net_util.h"
+#include "core/settings_schema.h"
 #include "esp_log.h"
 #include "fake_tps546.h"
 #include "hw/tps546.h"
@@ -722,6 +723,76 @@ static void test_pmbus_status_word()
     CHECK(calls == 0);
 }
 
+static void test_settings_cfg_v2()
+{
+    Settings a;
+    strcpy(a.wifi_ssid, "MyNet");
+    strcpy(a.wifi_pass, "Secret!123");
+    strcpy(a.hostname, "gamma-602-1");
+    a.pool_mode = PoolMode::Failover;
+    a.freq_mhz = 725;
+    a.core_mv = 1235;
+    a.overclock = true;
+    a.heater_cold_c = -12;
+    a.vr_hz = 25000;
+    a.energy_price = 0.26f;
+    a.chip_off[0] = 24;
+    a.lang[0] = 'd'; a.lang[1] = 'e'; a.lang[2] = 0;
+    a.ip_mask[0] = 0;  // explicitly cleared non-empty default
+
+    uint8_t buf[4096];
+    const char *pools_in = "[{\"enabled\":true,\"url\":\"solo.ckpool.org\",\"port\":3333}]";
+    size_t len = settings_codec::encode(a, pools_in, buf, sizeof(buf));
+    CHECK(len > 8 && len < 1400);  // compact (empty optional strings omitted)
+
+    // Round-trip decode
+    Settings b;
+    std::string pools_out;
+    bool ok = settings_codec::decode(buf, len, b, [&](const char *p, size_t n) { pools_out.assign(p, n); });
+    CHECK(ok);
+    CHECK(strcmp(b.wifi_ssid, "MyNet") == 0);
+    CHECK(strcmp(b.wifi_pass, "Secret!123") == 0);
+    CHECK(strcmp(b.hostname, "gamma-602-1") == 0);
+    CHECK(b.pool_mode == PoolMode::Failover);
+    CHECK(b.freq_mhz == 725 && b.core_mv == 1235 && b.overclock);
+    CHECK(b.heater_cold_c == -12 && b.vr_hz == 25000);
+    CHECK_NEAR(b.energy_price, 0.26, 0.0001);
+    CHECK(b.chip_off[0] == 24);
+    CHECK(strcmp(b.lang, "de") == 0);
+    CHECK(b.ip_mask[0] == 0);  // cleared non-empty default preserved
+    CHECK(pools_out == pools_in);
+
+    // Corrupted CRC rejected without mutating destination
+    buf[len - 1] ^= 0x01;
+    Settings c;
+    c.freq_mhz = 555;
+    CHECK(!settings_codec::decode(buf, len, c, [](const char *, size_t) {}));
+    CHECK(c.freq_mhz == 555);
+    buf[len - 1] ^= 0x01;
+
+    // Truncated buffer rejected
+    CHECK(!settings_codec::decode(buf, len - 3, c, [](const char *, size_t) {}));
+
+    // Forward-compatibility: unknown TLV key appended with valid CRC is skipped cleanly
+    uint8_t ext[4096];
+    memcpy(ext, buf, len);
+    const char *uk = "futurekey";
+    const uint8_t uv[2] = {0x34, 0x12};
+    ext[len] = (uint8_t) strlen(uk);
+    ext[len + 1] = settings_codec::F_U16;
+    settings_codec::put_u16_le(ext + len + 2, 2);
+    memcpy(ext + len + 4, uk, strlen(uk));
+    memcpy(ext + len + 4 + strlen(uk), uv, 2);
+    size_t ext_len = len + 4 + strlen(uk) + 2;
+    settings_codec::put_u32_le(ext + 4, settings_codec::crc32_ieee(ext + 8, ext_len - 8));
+    Settings d;
+    CHECK(settings_codec::decode(ext, ext_len, d, [](const char *, size_t) {}));
+    CHECK(d.freq_mhz == 725 && strcmp(d.wifi_ssid, "MyNet") == 0);
+
+    // Buffer-too-small returns 0
+    CHECK(settings_codec::encode(a, pools_in, buf, 32) == 0);
+}
+
 static void test_json_helpers()
 {
     cJSON *j = json_parse("{\"a\":{\"b\":[10,{\"v\":\"42.5\"}]}}");
@@ -770,6 +841,7 @@ int main()
     test_tps546_refused_limit();
     test_tps546_set_core();
     test_pmbus_status_word();
+    test_settings_cfg_v2();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed ? 1 : 0;
 }

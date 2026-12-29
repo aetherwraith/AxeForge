@@ -28,6 +28,7 @@
 #include "core/board.h"
 #include "core/boost.h"
 #include "core/crashlog.h"
+#include "core/events.h"
 #include "core/logbuf.h"
 #include "core/monitor.h"
 #include "core/gates.h"
@@ -1121,7 +1122,9 @@ static esp_err_t settings_post(httpd_req_t *req)
     c.heater_warm_c = (int8_t) get_int(j, "heatwarm", c.heater_warm_c, -40, 45);
     c.heater_eco_pct = (uint8_t) get_int(j, "heateco", c.heater_eco_pct, 30, 100);
     c.pool_auto = get_bool(j, "poolauto", c.pool_auto);
+    const bool sproxy_was = c.stratum_proxy;
     c.stratum_proxy = get_bool(j, "sproxy", c.stratum_proxy);
+    const bool sproxy_changed = sproxy_was != c.stratum_proxy;
     c.fleet_budget_w = (uint16_t) get_int(j, "fleetw", c.fleet_budget_w, 0, 20000);
     c.fleet_temp_c = (uint8_t) get_int(j, "fleetc", c.fleet_temp_c, 0, 90);
     c.pool_smart = get_bool(j, "poolsmart", c.pool_smart);
@@ -1152,6 +1155,7 @@ static esp_err_t settings_post(httpd_req_t *req)
         if (c.update_src != src_was || (c.update_src == 3 && strcmp(c.update_url, url_was))) fwupdate::source_changed();
     }
     // smart plug
+    bool plug_changed = false;
     {
         const bool was = c.plug_on;
         c.plug_on = get_bool(j, "plugon", c.plug_on);
@@ -1170,7 +1174,7 @@ static esp_err_t settings_post(httpd_req_t *req)
         }
         copy_str(j, "plugpath", c.plug_path, sizeof(c.plug_path));
         if (c.plug_type != plug_was || strcmp(c.plug_host, plug_at)) c.plug_ratio = 0;  // learned on the other plug
-        if (was != c.plug_on || c.plug_on) plug::refresh_now();
+        plug_changed = (was != c.plug_on || c.plug_on);
     }
     // weekly schedule
     c.sched_on = get_bool(j, "schedon", c.sched_on);
@@ -1215,14 +1219,16 @@ static esp_err_t settings_post(httpd_req_t *req)
 
     cJSON_Delete(j);
     settings::save();
-    price::refresh_now();
-    solar::refresh_now();
-    if (mqtt_changed) mqtt::reconfigure();
-    if (eth_only_was != c.eth_only) wifi::eth_changed();  // apply now, cable in or not
-    if (workers_changed) pools::reconfigure();  // workers are authorized on connect
-    if (retune && c.autotune) tuner::restart();
-    if (wx_changed) weather::refresh_now();
-    if (mp_changed) mempool::refresh_now();
+    uint32_t dom = events::DOM_PRICE | events::DOM_SOLAR;
+    if (plug_changed) dom |= events::DOM_PLUG;
+    if (mqtt_changed) dom |= events::DOM_MQTT;
+    if (sproxy_changed) dom |= events::DOM_PROXY;
+    if (eth_only_was != c.eth_only) dom |= events::DOM_ETH;
+    if (workers_changed) dom |= events::DOM_POOLS;
+    if (retune && c.autotune) dom |= events::DOM_TUNING;
+    if (wx_changed) dom |= events::DOM_WEATHER;
+    if (mp_changed) dom |= events::DOM_MEMPOOL;
+    events::publish_settings(dom);
 
     if (reboot) {
         httpd_resp_sendstr(req, "Saved. Rebooting to apply...");

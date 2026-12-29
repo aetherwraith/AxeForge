@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 
+#include "core/events.h"
 #include "core/json_util.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -317,11 +318,22 @@ static void proxy_task(void *)
     }
 }
 
+static TaskHandle_t s_task = nullptr;
+
+static void ensure_task()
+{
+    if (s_task) return;
+    xTaskCreatePinnedToCoreWithCaps(proxy_task, "sproxy", 6144, NULL, 3, &s_task, 0, MALLOC_CAP_SPIRAM);
+}
+
 namespace proxy {
 
 void start()
 {
-    xTaskCreatePinnedToCoreWithCaps(proxy_task, "sproxy", 6144, NULL, 3, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    events::on_settings(events::DOM_PROXY, [](uint32_t) {
+        if (settings::get().stratum_proxy) ensure_task();
+    });
+    if (settings::get().stratum_proxy) ensure_task();
 }
 
 uint8_t client_count()

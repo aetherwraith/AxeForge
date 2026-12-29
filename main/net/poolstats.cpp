@@ -16,6 +16,7 @@
 #include "core/state.h"
 #include "mining/payout.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 static const char *TAG = "poolstats";
@@ -106,7 +107,7 @@ static void ask(Row &r, const char *host, const char *addr)
     cJSON_Delete(j);
 }
 
-static void task(void *)
+static uint32_t poolstats_step(bool)
 {
     Row tmp[AF_MAX_POOLS];
     int n = 0;
@@ -131,19 +132,20 @@ static void task(void *)
     s_read_s = g_state.uptime_s ? g_state.uptime_s : 1;
     portEXIT_CRITICAL(&s_mux);
     s_busy = false;
-    vTaskDeleteWithCaps(NULL);
+    return netpoller::SLEEP_FOREVER;
 }
+
+static int s_job = -1;
 
 namespace poolstats {
 
 cJSON *json()
 {
     if (!s_busy && wifi::connected() && (!s_read_s || g_state.uptime_s - s_read_s >= KEEP_S)) {
-        s_busy = true;
-        // PSRAM stack: HTTPS only, no flash writes
-        if (xTaskCreateWithCaps(task, "poolstats", 8192, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
-            s_busy = false;
-            ESP_LOGW(TAG, "no memory for the task");
+        if (s_job < 0) s_job = netpoller::add("poolstats", poolstats_step, netpoller::SLEEP_FOREVER);
+        if (s_job >= 0) {
+            s_busy = true;
+            netpoller::wake(s_job);
         }
     }
     Row copy[AF_MAX_POOLS];

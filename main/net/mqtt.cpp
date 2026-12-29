@@ -14,6 +14,7 @@
 #include "mqtt_client.h"
 
 #include "core/board_config.h"
+#include "core/events.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "core/throttle.h"
@@ -271,17 +272,27 @@ static void mqtt_task(void *)
     }
 }
 
+static void ensure_task()
+{
+    if (s_task) return;
+    // PSRAM stack: network only; settings changes are saved by the nvs_flush worker
+    xTaskCreatePinnedToCoreWithCaps(mqtt_task, "mqtt", 6144, NULL, 2, &s_task, 0, MALLOC_CAP_SPIRAM);
+}
+
 namespace mqtt {
 
 void start()
 {
-    // PSRAM stack: network only; settings changes are saved by the monitor
-    xTaskCreatePinnedToCoreWithCaps(mqtt_task, "mqtt", 6144, NULL, 2, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    events::on_settings(events::DOM_MQTT, [](uint32_t) { reconfigure(); });
+    const Settings &c = settings::get();
+    if (c.mqtt_on && c.mqtt_uri[0]) ensure_task();
 }
 
 void reconfigure()
 {
+    const Settings &c = settings::get();
     s_reconf = true;
+    if (c.mqtt_on && c.mqtt_uri[0]) ensure_task();
     if (s_task) xTaskNotifyGive(s_task);
 }
 

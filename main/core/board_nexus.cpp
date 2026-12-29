@@ -44,7 +44,6 @@ static const char *TAG = "board";
 #define IFAULT_A 225.0f
 #define INIT_MV 950      // stock: chips enumerate at max(950 mV, target)
 #define START_DIFFICULTY 1024
-#define MIN_FREQ_MHZ 300
 
 static bool s_powered = false;
 static bool s_stage_hot = false;  // TPS53647 power stage at or past its OT warning
@@ -74,22 +73,7 @@ namespace board {
 
 const Limits &limits() { return s_limits; }
 bool is_rev7() { return false; }
-
-uint16_t clamp_mv(int mv)
-{
-    if (mv < CONFIG_AF_MIN_CORE_MV) mv = CONFIG_AF_MIN_CORE_MV;
-    if (mv > gates::max_mv()) mv = gates::max_mv();  // stock limit, or the envelope when overclocked
-    return (uint16_t) mv;
-}
-
 uint16_t max_mv() { return CONFIG_AF_MAX_CORE_MV; }
-
-uint16_t clamp_freq(int mhz)
-{
-    if (mhz < MIN_FREQ_MHZ) mhz = MIN_FREQ_MHZ;
-    if (mhz > gates::max_freq()) mhz = gates::max_freq();
-    return (uint16_t) mhz;
-}
 
 Error init_hardware()
 {

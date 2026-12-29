@@ -2,6 +2,15 @@
 
 Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workflow puts that section on the GitHub release page. Changes that are merged but not yet released go under **Unreleased**.
 
+## AxeForge v1.8.0
+
+### Architecture & Reliability
+- **Cooperative `netpoller` task consolidation:** Collapsed 8 separate periodic HTTP/HTTPS polling tasks (`weather`, `mempool`, `price`, `solar`, `plug`, `fwupdate` check, `notify`, and `poolstats`) into a single Core-0 PSRAM-stack cooperative scheduler (`net/netpoller.cpp`), cutting 7 FreeRTOS tasks (~54 KB PSRAM + ~2.5 KB internal TCB RAM) and serializing TLS handshakes to drastically reduce peak simultaneous TLS memory usage.
+- **Lazy-spawned optional tasks:** Captive portal DNS (`captive.cpp`) now runs only while SetupAP is active (closing its UDP `:53` socket and exiting once Wi-Fi connects); `mqtt`, LAN Stratum `proxy`, and disabled `pool0..3` slots spawn lazily only when enabled, eliminating ~5–6 idle tasks and ~50+ KB of PSRAM on typical setups.
+- **Atomic CRC32 `"cfg_v2"` NVS storage & declarative schema:** Replaced 124 separate per-key NVS reads/writes (~210 NVS entries per save) with a single atomic, CRC32-verified TLV blob (`core/settings_schema.h`, ~450–800 B) that migrates legacy settings transparently on first boot, cuts NVS flash wear by >10×, preserves rollback safety, and deletes >200 lines of boilerplate.
+- **Non-blocking NVS flush worker & unified control arbiter:** Moved deferred NVS commits (`settings`, `vfprof`, `swarm`, `incidents`) off the priority-15 safety `monitor` task onto a dedicated priority-2 Core-0 `nvs_flush` worker; unified effective chip/VR/power ceilings in `gates::effective_*_ceil()` and boost-gated pause arbitration in `throttle::want_pause()`; fixed the `monitor` vs `tuner` overheat/fault recovery race by calling `tuner::hold()` prior to `board::power_up()` and aborting climbs on `Overheat`/`Paused`.
+- **Static event bus & Board HAL cleanup:** Added zero-heap `core/events.h` to decouple `web.cpp` settings updates from subsystem refresh hooks, and deduplicated `board::clamp_mv()`/`board::clamp_freq()` across all 5 board drivers into `core/board_common.cpp`.
+
 ## AxeForge v1.7.2
 
 ### Hardware & Peripheral Optimizations

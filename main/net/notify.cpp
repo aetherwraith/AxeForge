@@ -7,15 +7,15 @@
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
-#include "freertos/idf_additions.h"
-#include "freertos/task.h"
 
 #include "core/json_util.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 static const char *TAG = "notify";
@@ -25,6 +25,7 @@ struct Msg {
     char text[MSG_LEN];
 };
 static QueueHandle_t s_q;
+static int s_job = -1;
 
 static bool send_json(const char *url, const char *body)
 {
@@ -56,73 +57,79 @@ static void deliver(const char *text)
     }
 }
 
-static void task(void *)
+static uint32_t notify_step(bool)
 {
-    bool boot_sent = false;
-    uint32_t pool_down_since = 0;
-    bool pool_down_sent = false;
+    static bool boot_sent = false;
+    static uint32_t pool_down_since = 0;
+    static bool pool_down_sent = false;
+    static int64_t last_send_ms = 0;
+    static uint32_t s_chip_warn_s[AF_NUM_ASICS] = {};
+    static uint8_t s_chip_bad_cnt[AF_NUM_ASICS] = {};
+    static uint32_t s_last_chip_chk = 0;
+
     Msg m;
-    while (true) {
-        if (xQueueReceive(s_q, &m, pdMS_TO_TICKS(5000)) == pdTRUE) {
+    if (s_q && xQueuePeek(s_q, &m, 0) == pdTRUE) {
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        if (last_send_ms && now_ms - last_send_ms < 2000) return (uint32_t) (2000 - (now_ms - last_send_ms));
+        if (xQueueReceive(s_q, &m, 0) == pdTRUE) {
             if (wifi::connected()) deliver(m.text);
-            vTaskDelay(pdMS_TO_TICKS(2000));  // Discord allows ~5 messages per 2 s; stay well under
-            continue;
+            last_send_ms = esp_timer_get_time() / 1000;
+            if (uxQueueMessagesWaiting(s_q) > 0) return 2000;  // Discord allows ~5 messages per 2 s
         }
-        // events that are a state rather than a moment are watched here
-        if (!wifi::connected()) continue;
-        if (!boot_sent && g_state.uptime_s > 20) {
-            boot_sent = true;
-            notify::post(NOTIFY_BOOT, "started AxeForge %s (last reset: %s)", esp_app_get_description()->version,
-                         g_state.reset_reason[0] ? g_state.reset_reason : "power on");
+    }
+
+    // events that are a state rather than a moment are watched here
+    if (!wifi::connected()) return 5000;
+    if (!boot_sent && g_state.uptime_s > 20) {
+        boot_sent = true;
+        notify::post(NOTIFY_BOOT, "started AxeForge %s (last reset: %s)", esp_app_get_description()->version,
+                     g_state.reset_reason[0] ? g_state.reset_reason : "power on");
+    }
+    bool down = !g_state.pool_connected && g_state.status == SysStatus::Mining;
+    if (down) {
+        if (!pool_down_since) pool_down_since = g_state.uptime_s;
+        if (!pool_down_sent && g_state.uptime_s - pool_down_since >= 300) {
+            pool_down_sent = true;
+            notify::post(NOTIFY_POOL, "no pool has given work for 5 minutes");
         }
-        bool down = !g_state.pool_connected && g_state.status == SysStatus::Mining;
-        if (down) {
-            if (!pool_down_since) pool_down_since = g_state.uptime_s;
-            if (!pool_down_sent && g_state.uptime_s - pool_down_since >= 300) {
-                pool_down_sent = true;
-                notify::post(NOTIFY_POOL, "no pool has given work for 5 minutes");
+    } else {
+        if (pool_down_sent) notify::post(NOTIFY_POOL, "mining again, a pool is back");
+        pool_down_since = 0;
+        pool_down_sent = false;
+    }
+    if (g_state.status == SysStatus::Mining && g_state.uptime_s > 120 && g_state.uptime_s - s_last_chip_chk >= 15) {
+        s_last_chip_chk = g_state.uptime_s;
+        const Settings &cfg = settings::get();
+        uint8_t nchips = g_state.chips_detected;
+        if (nchips > AF_NUM_ASICS) nchips = AF_NUM_ASICS;
+        for (uint8_t i = 0; i < nchips; i++) {
+            float tot = g_state.chip_ghs[i] + g_state.chip_err_ghs[i];
+            float ep = tot > 0 ? 100.0f * g_state.chip_err_ghs[i] / tot : 0;
+            bool high_err = cfg.chip_err_warn_pct > 0 && ep > cfg.chip_err_warn_pct;
+            bool lag_hr = false;
+            float sib_avg = 0;
+            if (nchips > 1) {
+                float sum = 0;
+                for (uint8_t j = 0; j < nchips; j++) if (j != i) sum += g_state.chip_ghs[j];
+                sib_avg = sum / (nchips - 1);
+                if (sib_avg > 10.0f && g_state.chip_ghs[i] < sib_avg * 0.85f) lag_hr = true;
             }
-        } else {
-            if (pool_down_sent) notify::post(NOTIFY_POOL, "mining again, a pool is back");
-            pool_down_since = 0;
-            pool_down_sent = false;
-        }
-        static uint32_t s_chip_warn_s[AF_NUM_ASICS] = {};
-        static uint8_t s_chip_bad_cnt[AF_NUM_ASICS] = {};
-        static uint32_t s_last_chip_chk = 0;
-        if (g_state.status == SysStatus::Mining && g_state.uptime_s > 120 && g_state.uptime_s - s_last_chip_chk >= 15) {
-            s_last_chip_chk = g_state.uptime_s;
-            const Settings &cfg = settings::get();
-            uint8_t nchips = g_state.chips_detected;
-            if (nchips > AF_NUM_ASICS) nchips = AF_NUM_ASICS;
-            for (uint8_t i = 0; i < nchips; i++) {
-                float tot = g_state.chip_ghs[i] + g_state.chip_err_ghs[i];
-                float ep = tot > 0 ? 100.0f * g_state.chip_err_ghs[i] / tot : 0;
-                bool high_err = cfg.chip_err_warn_pct > 0 && ep > cfg.chip_err_warn_pct;
-                bool lag_hr = false;
-                float sib_avg = 0;
-                if (nchips > 1) {
-                    float sum = 0;
-                    for (uint8_t j = 0; j < nchips; j++) if (j != i) sum += g_state.chip_ghs[j];
-                    sib_avg = sum / (nchips - 1);
-                    if (sib_avg > 10.0f && g_state.chip_ghs[i] < sib_avg * 0.85f) lag_hr = true;
+            if (high_err || lag_hr) {
+                if (s_chip_bad_cnt[i] < 255) s_chip_bad_cnt[i]++;
+                if (s_chip_bad_cnt[i] >= 4 && (!s_chip_warn_s[i] || g_state.uptime_s - s_chip_warn_s[i] >= 3600)) {
+                    s_chip_warn_s[i] = g_state.uptime_s;
+                    if (high_err)
+                        notify::post(NOTIFY_MAINTENANCE, "chip %u error rate %.1f%% (limit %u%%)", i + 1, ep, cfg.chip_err_warn_pct);
+                    else
+                        notify::post(NOTIFY_MAINTENANCE, "chip %u hashrate %.0f GH/s (>15%% below siblings' %.0f GH/s)",
+                                     i + 1, g_state.chip_ghs[i], sib_avg);
                 }
-                if (high_err || lag_hr) {
-                    if (s_chip_bad_cnt[i] < 255) s_chip_bad_cnt[i]++;
-                    if (s_chip_bad_cnt[i] >= 4 && (!s_chip_warn_s[i] || g_state.uptime_s - s_chip_warn_s[i] >= 3600)) {
-                        s_chip_warn_s[i] = g_state.uptime_s;
-                        if (high_err)
-                            notify::post(NOTIFY_MAINTENANCE, "chip %u error rate %.1f%% (limit %u%%)", i + 1, ep, cfg.chip_err_warn_pct);
-                        else
-                            notify::post(NOTIFY_MAINTENANCE, "chip %u hashrate %.0f GH/s (>15%% below siblings' %.0f GH/s)",
-                                         i + 1, g_state.chip_ghs[i], sib_avg);
-                    }
-                } else {
-                    s_chip_bad_cnt[i] = 0;
-                }
+            } else {
+                s_chip_bad_cnt[i] = 0;
             }
         }
     }
+    return 5000;
 }
 
 namespace notify {
@@ -130,8 +137,7 @@ namespace notify {
 void start()
 {
     s_q = xQueueCreate(8, sizeof(Msg));
-    // HTTPS needs a big stack; internal RAM is short, and this task never writes flash
-    xTaskCreateWithCaps(task, "notify", 8192, NULL, 3, NULL, MALLOC_CAP_SPIRAM);
+    s_job = netpoller::add("notify", notify_step, 5000);
 }
 
 void post(uint8_t event, const char *fmt, ...)
@@ -144,7 +150,7 @@ void post(uint8_t event, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(m.text, sizeof(m.text), fmt, ap);
     va_end(ap);
-    xQueueSend(s_q, &m, 0);  // a full queue drops the message rather than stall mining
+    if (xQueueSend(s_q, &m, 0) == pdTRUE) netpoller::wake(s_job);
 }
 
 bool test()
@@ -153,7 +159,7 @@ bool test()
     if (!s_q || (!s.discord_url[0] && !(s.tg_token[0] && s.tg_chat[0]))) return false;
     Msg m;
     snprintf(m.text, sizeof(m.text), "test message. Notifications work.");
-    xQueueSend(s_q, &m, 0);
+    if (xQueueSend(s_q, &m, 0) == pdTRUE) netpoller::wake(s_job);
     return true;
 }
 

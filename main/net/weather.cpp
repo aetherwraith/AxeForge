@@ -12,10 +12,12 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 
+#include "core/events.h"
 #include "core/json_util.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net/http_util.h"
+#include "net/netpoller.h"
 #include "net/wifi.h"
 
 static const char *TAG = "weather";
@@ -24,7 +26,7 @@ static const char *TAG = "weather";
 #define RETRY_S 60
 #define RESP_MAX 6144
 
-static TaskHandle_t s_task;
+static int s_job = -1;
 
 static void on_time_sync(struct timeval *)
 {
@@ -140,49 +142,41 @@ static void init_sntp()
     esp_sntp_init();
 }
 
-static void weather_task(void *)
+static uint32_t weather_step(bool woken)
 {
-    while (!wifi::connected()) vTaskDelay(pdMS_TO_TICKS(1000));
+    if (!wifi::connected()) return 2000;
     init_sntp();
-    // HTTPS checks the certificate's dates: on a clock still at 1970 the first
-    // request fails ("Failed to verify peer certificate"). Wait for the time, briefly.
-    for (int i = 0; i < 15 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(1000));
+    // Wait briefly for SNTP so HTTPS cert dates validate on the first request
+    if (time(nullptr) < 1700000000 && g_state.uptime_s < 20) return 2000;
 
-    bool force_geocode = false;
-    while (true) {
-        uint32_t wait_s = REFRESH_S;
-        Settings &cfg = settings::get();
-        if (!cfg.city[0]) {
-            snprintf(g_state.weather.error, sizeof(g_state.weather.error), "Set your city in the web UI");
-            g_state.weather.valid = false;
-            wait_s = 3600;
-        } else if (wifi::connected()) {
-            bool located = cfg.lat != 0 || cfg.lon != 0;
-            if (!located || force_geocode) located = geocode(cfg);
-            if (!located || !fetch(cfg)) wait_s = RETRY_S;
-        } else {
-            wait_s = RETRY_S;
-        }
-        // a notification means settings changed: re-resolve the city
-        force_geocode = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_s * 1000)) > 0;
-        if (force_geocode) {
-            g_state.weather.city[0] = 0;
-            g_state.weather.valid = false;
-        }
+    if (woken) {
+        g_state.weather.city[0] = 0;
+        g_state.weather.valid = false;
     }
+    uint32_t wait_s = REFRESH_S;
+    Settings &cfg = settings::get();
+    if (!cfg.city[0]) {
+        snprintf(g_state.weather.error, sizeof(g_state.weather.error), "Set your city in the web UI");
+        g_state.weather.valid = false;
+        return netpoller::SLEEP_FOREVER;
+    }
+    bool located = cfg.lat != 0 || cfg.lon != 0;
+    if (!located || woken) located = geocode(cfg);
+    if (!located || !fetch(cfg)) wait_s = RETRY_S;
+    return wait_s * 1000u;
 }
 
 namespace weather {
 
 void start_sntp() { init_sntp(); }
 
-// PSRAM stack: HTTPS only, the one settings change goes through save_later()
-void start() { xTaskCreatePinnedToCoreWithCaps(weather_task, "weather", 8192, NULL, 3, &s_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM); }
-
-void refresh_now()
+void start()
 {
-    if (s_task) xTaskNotifyGive(s_task);
+    s_job = netpoller::add("weather", weather_step, 1000);
+    events::on_settings(events::DOM_WEATHER, [](uint32_t) { refresh_now(); });
 }
+
+void refresh_now() { netpoller::wake(s_job); }
 
 bool local_time(struct tm *out)
 {

@@ -28,6 +28,11 @@ uint16_t max_freq();  // MHz
 uint16_t max_mv();
 float max_power();    // W, the tuner's ceiling
 
+// Unified effective tuning ceilings (board limits clamped by user overrides in settings)
+float effective_chip_ceil();   // C
+float effective_vr_ceil();     // C
+float effective_power_ceil();  // W
+
 // the board file's [envelope], as compiled (0 where the board has none or can't use it)
 uint16_t env_freq();
 uint16_t env_mv();

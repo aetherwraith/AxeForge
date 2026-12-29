@@ -15,6 +15,7 @@
 #include "core/dust.h"
 #include "core/energy.h"
 #include "core/fancurve.h"
+#include "core/gates.h"
 #include "core/crashlog.h"
 #include "core/incidents.h"
 #include "core/ota_guard.h"
@@ -23,6 +24,7 @@
 #include "core/health.h"
 #include "core/report.h"
 #include "core/sched.h"
+#include "core/throttle.h"
 #include "core/voltfloor.h"
 #include "core/settings.h"
 #include "core/tuner.h"
@@ -217,11 +219,8 @@ static void monitor_task(void *)
         } else {
             healthy_s = 0;
         }
-        // flash writes asked for by the tasks that run on PSRAM stacks
-        settings::flush();
-        tuner::flush_profile();
-        swarm::flush();
-        incidents::flush();
+        // NVS flushes run on the low-priority nvs_flush worker so SPI flash erase
+        // never stalls priority-15 thermal/power safety monitoring.
         g_state.quiet = quiet::active();
         board::read_telemetry();
         psu::tick();
@@ -263,12 +262,8 @@ static void monitor_task(void *)
             // a lost sensor reads as -1 here, which the PI treats as "full fan"
             float floor_a = fmaxf(cfg.fan_min_pct, fan_floor[0]);
             float a;
-            float chip_ceil = (cfg.tuner_chip_c >= 40 && cfg.tuner_chip_c < CONFIG_AF_MAX_CHIP_TEMP)
-                                  ? (float) cfg.tuner_chip_c
-                                  : (float) CONFIG_AF_MAX_CHIP_TEMP;
-            float vr_ceil = (cfg.tuner_vr_c >= 50 && (float) cfg.tuner_vr_c < lim.vr_ceil_c)
-                                ? (float) cfg.tuner_vr_c
-                                : lim.vr_ceil_c;
+            float chip_ceil = gates::effective_chip_ceil();
+            float vr_ceil = gates::effective_vr_ceil();
             float pi_tgt = cfg.fan_target_c;
             if (cfg.autotune && pi_tgt > chip_ceil - 2.0f) pi_tgt = chip_ceil - 2.0f;
             a = asic_pi.update(g_state.temp_ok ? g_state.chip_temp_max : -1, pi_tgt, floor_a);
@@ -445,19 +440,19 @@ static void monitor_task(void *)
                     continue;
                 }
             }
-            bool sched_pause = sched::want_pause();
-            if ((price::want_pause() || purifier::want_off() || solar::want_pause() || sched_pause) &&
+            const char *pause_why = "";
+            if (throttle::want_pause(&pause_why) &&
                 g_state.status != SysStatus::Overheat &&
                 g_state.status != SysStatus::Fault) {
-                if (purifier::want_off()) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
-                else if (price::want_pause()) ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
-                else if (solar::want_pause()) ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
+                if (strcmp(pause_why, "purifier") == 0) ESP_LOGW(TAG, "purifier %s: chips off until it's switched on", purifier::mode_name());
+                else if (strcmp(pause_why, "price") == 0) ESP_LOGW(TAG, "electricity price above the limit: chips off until it drops");
+                else if (strcmp(pause_why, "solar") == 0) ESP_LOGW(TAG, "not enough solar surplus: chips off until there is");
                 else ESP_LOGW(TAG, "schedule: chips off until it ends");
-                if (purifier::want_off() || price::want_pause() || (!solar::want_pause() && sched_pause))
+                if (strcmp(pause_why, "solar") != 0)
                     incidents::add(incidents::Pause, "%s",
-                                   purifier::want_off() ? "Chips off: purifier switched off"
-                                   : price::want_pause() ? "Chips off: electricity price above the limit"
-                                                         : "Chips off: schedule");
+                                   strcmp(pause_why, "purifier") == 0 ? "Chips off: purifier switched off"
+                                   : strcmp(pause_why, "price") == 0  ? "Chips off: electricity price above the limit"
+                                                                      : "Chips off: schedule");
                 price_paused = true;
                 miner::pause(true);
                 board::shutdown();
@@ -489,7 +484,7 @@ static void monitor_task(void *)
             g_state.status = wifi::in_setup_mode() ? SysStatus::SetupAP : SysStatus::Paused;
             if (resume_wait > 0) {
                 resume_wait--;
-            } else if (!price::want_pause() && !purifier::want_off() && !solar::want_pause() && !sched::want_pause()) {
+            } else if (!throttle::want_pause()) {
                 uint16_t f = cfg.autotune && cfg.tuned_freq ? cfg.tuned_freq : cfg.freq_mhz;
                 uint16_t mv = cfg.autotune && cfg.tuned_mv ? cfg.tuned_mv : cfg.core_mv;
                 ESP_LOGI(TAG, "%s: powering up at %u MHz", purifier::mode_name()[0] ? "purifier on" : "pause over (price, solar or schedule)", f);
@@ -533,13 +528,14 @@ static void monitor_task(void *)
                 memset(cfg.chip_off, 0, sizeof(cfg.chip_off));
                 asic::set_chip_offsets(cfg.chip_off, false);
                 ESP_LOGW(TAG, "cooled down, restarting at %u MHz (%d/%d)", f, overheat_retries, MAX_OVERHEAT_RETRIES);
+                // Set hold BEFORE power_up so tuner never races to raise clocks while power is coming up
+                tuner::hold(f);
                 if (board::power_up(f, mv) == board::Error::None) {
-                    tuner::hold(f);  // manual mode would otherwise go straight back up
                     // only a point that actually came up becomes the new tuned point
                     if (cfg.autotune) {
                         cfg.tuned_freq = f;
                         cfg.tuned_mv = mv;
-                        settings::save();
+                        settings::save_later();
                     }
                     g_state.status = SysStatus::Mining;
                     g_state.fault[0] = 0;
@@ -583,13 +579,13 @@ static void monitor_task(void *)
                     asic::set_chip_offsets(cfg.chip_off, false);
                     ESP_LOGW(TAG, "falling back to the stock point %u MHz / %u mV", lower, mv);
                 }
+                tuner::hold(lower);
                 if (board::power_up(lower, mv) == board::Error::None) {
-                    tuner::hold(lower);
                     if (stock) {
                         cfg.freq_mhz = lower;
                         cfg.core_mv = mv;
                         cfg.tuned_freq = cfg.tuned_mv = 0;
-                        settings::save();
+                        settings::save_later();
                     }
                     g_state.status = SysStatus::Mining;
                     g_state.fault[0] = 0;
@@ -606,9 +602,26 @@ namespace board {
 __attribute__((weak)) void log_regulator(const char *) {}
 }
 
+// Dedicated low-priority internal-RAM worker for deferred NVS commits requested
+// by PSRAM-stack tasks (flash erase disables cache, so internal stack is required).
+static void nvs_flush_task(void *)
+{
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        settings::flush();
+        tuner::flush_profile();
+        swarm::flush();
+        incidents::flush();
+    }
+}
+
 namespace monitor {
 const char *last_emergency() { return s_note.magic == EMERGENCY_NOTE_MAGIC ? s_note.text : ""; }
 uint32_t emergency_count() { return s_note.magic == EMERGENCY_NOTE_MAGIC ? s_note.count : 0; }
 void start_paused() { s_start_paused = true; }
-void start() { xTaskCreatePinnedToCore(monitor_task, "monitor", 4096, NULL, 15, NULL, 0); }
+void start()
+{
+    xTaskCreatePinnedToCore(nvs_flush_task, "nvs_flush", 3072, NULL, 2, NULL, 0);
+    xTaskCreatePinnedToCore(monitor_task, "monitor", 4096, NULL, 15, NULL, 0);
+}
 }
