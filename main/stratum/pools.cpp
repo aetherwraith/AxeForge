@@ -507,8 +507,10 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
              "{\"id\":%d,\"method\":\"mining.extranonce.subscribe\",\"params\":[]}\n",
              ID_CONFIGURE, ID_SUBSCRIBE, app->version, ID_EXTRANONCE);
     send_line(p, line);
+    char eff_user[sizeof(PoolCfg::user)];
+    settings::pool_user(p.idx, eff_user, sizeof(eff_user));
     char u_esc[192], p_esc[128];
-    json_escape(cfg.user, u_esc, sizeof(u_esc));
+    json_escape(eff_user, u_esc, sizeof(u_esc));
     json_escape(cfg.pass, p_esc, sizeof(p_esc));
     uint32_t sdiff = cfg.suggest_diff ? cfg.suggest_diff : SUGGEST_DIFF;
     snprintf(line, sizeof(line),
@@ -521,7 +523,7 @@ static void run_v1(Pool &p, const PoolCfg &cfg)
     if (settings::get().chip_workers && AF_NUM_ASICS > 1) {
         for (int c = 0; c < AF_NUM_ASICS; c++) {
             char worker[112], w_esc[192];
-            chip_worker(cfg.user, c, worker, sizeof(worker));
+            chip_worker(eff_user, c, worker, sizeof(worker));
             json_escape(worker, w_esc, sizeof(w_esc));
             snprintf(line, sizeof(line), "{\"id\":%d,\"method\":\"mining.authorize\",\"params\":[\"%s\",\"%s\"]}\n",
                      ID_CHIP_AUTH_BASE + c, w_esc, p_esc);
@@ -898,9 +900,11 @@ static void run_v2(Pool &p, const PoolCfg &cfg)
 
     {
         float hs = nominal_hashrate();
+        char eff_user[sizeof(PoolCfg::user)];
+        settings::pool_user(p.idx, eff_user, sizeof(eff_user));
         ESP_LOGI(TAG, "pool %d: SV2 nominal hashrate %.0f GH/s", p.idx + 1, hs / 1e9f);
-        n = standard ? sv2_build_open_standard_mining_channel(buf, SV2_RX_BUF, 1, cfg.user, hs)
-                     : sv2_build_open_extended_mining_channel(buf, SV2_RX_BUF, 1, cfg.user, hs, 6);
+        n = standard ? sv2_build_open_standard_mining_channel(buf, SV2_RX_BUF, 1, eff_user, hs)
+                     : sv2_build_open_extended_mining_channel(buf, SV2_RX_BUF, 1, eff_user, hs, 6);
     }
     if (n < 0 || !send_frame(p, buf, n) || !v2_recv(p, hdr, buf, &len)) goto out;
     sv2_parse_frame_header(hdr, &fh);
@@ -1165,10 +1169,11 @@ void submit(int i, const Work &w, uint32_t nonce, uint32_t version, int chip)
         if (n > 0) send_frame(p, frame, n);
         return;
     }
-    char line[384], worker[112], u_esc[192];
-    const char *user = settings::get().pools[i].user;
+    char line[384], worker[112], u_esc[192], eff_user[sizeof(PoolCfg::user)];
+    settings::pool_user(i, eff_user, sizeof(eff_user));
+    const char *user = eff_user;
     if (chip >= 0 && chip < AF_NUM_ASICS && (p.chip_ok & (1u << chip))) {
-        chip_worker(user, chip, worker, sizeof(worker));
+        chip_worker(eff_user, chip, worker, sizeof(worker));
         user = worker;
     }
     json_escape(user, u_esc, sizeof(u_esc));
@@ -1226,8 +1231,9 @@ bool submit_raw(int i, const char *job_id, const char *en2_hex, const char *ntim
         return true;
     };
     if (!is_hex(en2_hex, 64) || !is_hex(ntime_hex, 8) || !is_hex(nonce_hex, 8)) return false;
-    char line[384], u_esc[192], j_esc[80];
-    json_escape(settings::get().pools[i].user, u_esc, sizeof(u_esc));
+    char line[384], u_esc[192], j_esc[80], eff_user[sizeof(PoolCfg::user)];
+    settings::pool_user(i, eff_user, sizeof(eff_user));
+    json_escape(eff_user, u_esc, sizeof(u_esc));
     json_escape(job_id, j_esc, sizeof(j_esc));
     if (version_hex && version_hex[0]) {
         uint32_t ver = (uint32_t) strtoul(version_hex, NULL, 16) & vmask;

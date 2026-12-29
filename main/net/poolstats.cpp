@@ -19,8 +19,6 @@
 #include "net/netpoller.h"
 #include "net/wifi.h"
 
-static const char *TAG = "poolstats";
-
 #define KEEP_S 600
 #define BODY_MAX (48 * 1024)
 

@@ -7,6 +7,7 @@
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
@@ -128,10 +129,26 @@ void pool_user(int pool, char *out, size_t len)
         out[0] = 0;
         return;
     }
+    char raw[sizeof(PoolCfg::user)];
     portENTER_CRITICAL(&s_user_mux);
-    strncpy(out, s_settings.pools[pool].user, len - 1);
+    strncpy(raw, s_settings.pools[pool].user, sizeof(raw) - 1);
     portEXIT_CRITICAL(&s_user_mux);
-    out[len - 1] = 0;
+    raw[sizeof(raw) - 1] = 0;
+
+    if (!strchr(raw, '{')) {
+        strncpy(out, raw, len - 1);
+        out[len - 1] = 0;
+        return;
+    }
+    static char s_mac4[5] = "";
+    if (!s_mac4[0]) {
+        uint8_t mac[6] = {};
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        snprintf(s_mac4, sizeof(s_mac4), "%02x%02x", mac[4], mac[5]);
+    }
+    const char *host = g_state.hostname[0] ? g_state.hostname
+                       : (s_settings.hostname[0] ? s_settings.hostname : AF_BOARD_ID);
+    settings_codec::expand_worker(raw, host, AF_BOARD_ID, s_mac4, out, len);
 }
 
 char *pools_to_json()

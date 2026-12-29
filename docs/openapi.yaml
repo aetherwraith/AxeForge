@@ -235,7 +235,7 @@ paths:
                         avoidS: {type: integer, description: 'smart switching: seconds this pool is still skipped, 0 = not skipped'}
                   chips:
                     type: array
-                    items: {type: object, properties: {ghs: {type: number}, errGhs: {type: number}, temp: {type: number}, ownSensor: {type: boolean, description: the temperature is this chip's own sensor, not the board's}, mhz: {type: integer, description: this chip's clock, the board clock plus its per-chip offset}, score: {type: integer, description: silicon quality score 1..100 (0 = untuned)}, jth: {type: number, description: measured efficiency at lock in J/TH}}}
+                    items: {type: object, properties: {ghs: {type: number}, errGhs: {type: number}, temp: {type: number}, ownSensor: {type: boolean, description: the temperature is this chip's own sensor, not the board's}, mhz: {type: integer, description: this chip's clock, the board clock plus its per-chip offset}, score: {type: integer, description: silicon quality score 1..100 (0 = untuned)}, jth: {type: number, description: measured efficiency at lock in J/TH}, coreMask: {type: integer, description: 16-bit nonce-cluster liveness bitmap (nonce >> 28)}, clusters: {type: integer, description: active nonce clusters 0..16}}}
                   tuner:
                     type: object
                     description: Auto-tune state. The wall and peak fields cover the current search only; a lock restored at boot has none.
@@ -266,6 +266,10 @@ paths:
                   asicCount: {type: integer}
                   smallCores: {type: integer}
                   iout: {type: number, description: A at the regulator output}
+                  vrmEff: {type: number, description: VRM DC-DC conversion efficiency in percent}
+                  vrmLossW: {type: number, description: VRM + board power dissipation (pin - pout) in watts}
+                  rthCw: {type: number, description: power-normalized thermal resistance in °C/W (25°C reference)}
+                  rxCrcErr: {type: integer, description: UART RX frames dropped for invalid CRC5}
                   fanPct: {type: number}
                   fanRpm: {type: number}
                   fan2Rpm: {type: number}
@@ -1053,3 +1057,27 @@ paths:
       summary: Push a firmware .bin image to all online AxeForge peers
       responses:
         '200': {$ref: '#/components/responses/Text'}
+  /api/proofs:
+    get:
+      summary: Top 3 vaulted block-win / record-share cryptographic proofs (80-byte Bitcoin header + hash)
+      responses:
+        '200':
+          description: Proof vault array
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    isBlock: {type: boolean}
+                    diff: {type: number}
+                    height: {type: integer}
+                    time: {type: integer}
+                    pool: {type: integer}
+                    host: {type: string}
+                    chip: {type: integer}
+                    jobId: {type: string}
+                    en2: {type: string}
+                    hash: {type: string}
+                    headerHex: {type: string}

@@ -18,6 +18,7 @@
 #include "mining/work.h"
 #include "core/settings.h"
 #include "stratum/pools.h"
+#include "mining/proofs.h"
 #include "mining/stats.h"
 #include "net/notify.h"
 
@@ -497,11 +498,15 @@ static void result_task(void *)
         }
         double diff = work::nonce_difficulty(w, r.nonce, version, hash);
         g_state.hashes_checked++;
+        if (diff >= 1.0 && r.chip < AF_NUM_ASICS) {
+            g_state.chip_core_mask[r.chip] |= (uint16_t) (1u << (r.nonce >> 28));
+        }
         if (diff > g_state.session_best) g_state.session_best = diff;
         if (diff > g_state.best_diff) {
             static uint32_t last_best_msg = 0;
             double prev = g_state.best_diff;
             g_state.best_diff = diff;
+            proofs::record(w, r.nonce, version, hash, diff, false, r.chip, g_state.block_height);
             // not for the first shares after a reset, every one of those is a "best"
             if (prev >= 1e6 && (!last_best_msg || g_state.uptime_s - last_best_msg >= BEST_NOTIFY_GAP_S)) {
                 last_best_msg = g_state.uptime_s;
@@ -529,6 +534,7 @@ static void result_task(void *)
             if (diff >= work::nbits_to_difficulty(w.nbits)) {
                 g_state.last_block_height = g_state.block_height;
                 g_state.blocks_found++;
+                proofs::record(w, r.nonce, version, hash, diff, true, r.chip, g_state.block_height);
                 incidents::add(incidents::Block, "Block found at height %lu, difficulty %.0f, pool %d",
                                (unsigned long) g_state.block_height, diff, w.pool + 1);
                 ESP_LOGW(TAG, "!!! BLOCK FOUND !!! diff %.0f on pool %d", diff, w.pool);
@@ -556,6 +562,7 @@ static void counter_task(void *)
             g_state.hashrate_ghs = 0;
             memset(g_state.chip_ghs, 0, sizeof(g_state.chip_ghs));
             memset(g_state.chip_err_ghs, 0, sizeof(g_state.chip_err_ghs));
+            memset(g_state.chip_core_mask, 0, sizeof(g_state.chip_core_mask));
             periods = stall = dead = 0;
             vTaskDelay(pdMS_TO_TICKS(1000));
             continue;

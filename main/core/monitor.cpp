@@ -32,6 +32,7 @@
 #include "hw/purifier.h"
 #include "hw/sensors.h"
 #include "mining/miner.h"
+#include "mining/proofs.h"
 #include "net/notify.h"
 #include "net/price.h"
 #include "net/solar.h"
@@ -201,6 +202,7 @@ static void monitor_task(void *)
     uint8_t last_duty[2] = {255, 255};
     uint8_t pause_duty[2] = {255, 255};
     bool price_paused = s_start_paused;  // chips off on purpose: price limit, or the Bitair's panel
+    int purge_s = 0;
     int resume_fails = 0, resume_wait = 0;
     char why[64];
 
@@ -223,6 +225,29 @@ static void monitor_task(void *)
         // never stalls priority-15 thermal/power safety monitoring.
         g_state.quiet = quiet::active();
         board::read_telemetry();
+        {
+            // Power-normalized thermal resistance (R_th, C/W @ 25C ref) & VRM buck efficiency
+            const bool pwr = board::is_powered();
+            const float pout = (pwr && !isnan(g_state.vout) && !isnan(g_state.iout) && g_state.vout > 0.3f && g_state.iout > 0.5f)
+                                   ? g_state.vout * g_state.iout
+                                   : 0.0f;
+            if (pwr && pout > 1.0f && !isnan(g_state.pin) && g_state.pin > pout * 0.95f) {
+                float eff = fminf(100.0f, 100.0f * pout / g_state.pin);
+                float loss = fmaxf(0.0f, g_state.pin - pout);
+                g_state.vrm_eff_pct = g_state.vrm_eff_pct > 0 ? g_state.vrm_eff_pct * 0.8f + eff * 0.2f : eff;
+                g_state.vrm_loss_w = g_state.vrm_loss_w > 0 ? g_state.vrm_loss_w * 0.8f + loss * 0.2f : loss;
+            } else if (!pwr) {
+                g_state.vrm_eff_pct = 0;
+                g_state.vrm_loss_w = 0;
+            }
+            const float load_w = pout > 1.0f ? pout : ((!isnan(g_state.pin) && g_state.pin > 1.0f) ? g_state.pin : 0.0f);
+            if (pwr && g_state.temp_ok && load_w > 2.0f && g_state.chip_temp_max > 25.0f) {
+                float rth = (g_state.chip_temp_max - 25.0f) / load_w;
+                g_state.rth_cw = g_state.rth_cw > 0 ? g_state.rth_cw * 0.8f + rth * 0.2f : rth;
+            } else if (!pwr) {
+                g_state.rth_cw = 0;
+            }
+        }
         psu::tick();
         ota_guard::tick();
         crashlog::tick();
@@ -454,6 +479,7 @@ static void monitor_task(void *)
                                    : strcmp(pause_why, "price") == 0  ? "Chips off: electricity price above the limit"
                                                                       : "Chips off: schedule");
                 price_paused = true;
+                purge_s = 45;  // 45 s post-shutdown heat-soak fan purge before idle spindown
                 miner::pause(true);
                 board::shutdown();
                 last_duty[0] = last_duty[1] = 255;
@@ -468,9 +494,12 @@ static void monitor_task(void *)
                 else g_state.status = g_state.pool_connected ? SysStatus::Mining : SysStatus::Connecting;
             }
         } else if (price_paused) {
-            // chips off: only the cooling down needs air (shutdown left the fans at 100 %),
-            // except on a Bitair whose panel can't be read, which gets full air
+            // chips off: 45 s heat-soak purge at 50 %, then cool-down air until <45C/50C
             float d = g_state.chip_temp_max > 45 || g_state.vr_temp > 50 ? 40 : 0;
+            if (purge_s > 0) {
+                purge_s--;
+                if (d < 50) d = 50;
+            }
             if (purifier::mode() == purifier::Mode::Unknown && purifier::want_off()) d = purifier::fan_floor_pct();
             for (int i = 0; i < 2; i++) {
                 uint8_t ud = (uint8_t) d;
@@ -612,6 +641,7 @@ static void nvs_flush_task(void *)
         tuner::flush_profile();
         swarm::flush();
         incidents::flush();
+        proofs::flush();
     }
 }
 

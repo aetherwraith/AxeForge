@@ -32,6 +32,8 @@
 #include "hw/bap.h"
 #include "hw/purifier.h"
 #include "asic/bm13xx.h"
+#include "mining/miner.h"
+#include "mining/proofs.h"
 #include "mining/stats.h"
 #include "net/eth.h"
 #include "net/fwupdate.h"
@@ -195,6 +197,7 @@ extern "C" void app_main(void)
     boot_guard(rr);       // after ota_guard and crashlog so OTA rollback and safe mode run first
 #endif
     stats::load();
+    proofs::load();
     dust::load();
     health::load();
     voltfloor::load();

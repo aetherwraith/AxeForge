@@ -61,6 +61,7 @@
 #include "lwip/sockets.h"
 #include "core/json_util.h"  // depth-limited parse for untrusted JSON
 #include "core/selftest.h"
+#include "mining/proofs.h"
 #include "mining/stats.h"
 #include "net/ble_setup.h"
 #include "core/voltfloor.h"
@@ -239,6 +240,9 @@ static cJSON *status_json()
     cJSON_AddNumberToObject(r, "vin", s.vin);
     cJSON_AddNumberToObject(r, "vout", s.vout);
     cJSON_AddNumberToObject(r, "iout", s.iout);
+    cJSON_AddNumberToObject(r, "vrmEff", roundf(s.vrm_eff_pct * 10) / 10);
+    cJSON_AddNumberToObject(r, "vrmLossW", roundf(s.vrm_loss_w * 100) / 100);
+    cJSON_AddNumberToObject(r, "rthCw", roundf(s.rth_cw * 100) / 100);
     cJSON_AddNumberToObject(r, "freq", s.freq_mhz);
     cJSON_AddNumberToObject(r, "coreMv", s.core_mv);
     cJSON_AddNumberToObject(r, "fanPct", s.fan_pct);
@@ -445,6 +449,7 @@ static cJSON *status_json()
     cJSON_AddNumberToObject(r, "lastHashDiff", s.last_hash_diff);
     cJSON_AddNumberToObject(r, "hashesChecked", s.hashes_checked);
     cJSON_AddNumberToObject(r, "dupResults", s.dup_results);
+    cJSON_AddNumberToObject(r, "rxCrcErr", s.rx_crc_err);
 
     const MempoolState &m = s.mempool;
     cJSON *mp = cJSON_AddObjectToObject(r, "mempool");
@@ -508,6 +513,8 @@ static cJSON *status_json()
         cJSON_AddNumberToObject(c, "mhz", s.freq_mhz + asic::chip_offset(i));
         cJSON_AddNumberToObject(c, "score", t.chip_score[i]);
         cJSON_AddNumberToObject(c, "jth", (int) (t.chip_jth[i] * 10.0f + 0.5f) / 10.0);
+        cJSON_AddNumberToObject(c, "coreMask", s.chip_core_mask[i]);
+        cJSON_AddNumberToObject(c, "clusters", __builtin_popcount((unsigned) s.chip_core_mask[i]));
         cJSON_AddItemToArray(chips, c);
     }
 
@@ -1270,6 +1277,9 @@ static esp_err_t metrics_get(httpd_req_t *req)
     ADD("axeforge_info{board=\"%s\",version=\"%s\",asic=\"%s\"} 1\n", AF_BOARD_ID, esp_app_get_description()->version, asic::MODEL);
     ADD("axeforge_hashrate_ghs %.1f\naxeforge_expected_ghs %.1f\naxeforge_error_percent %.3f\n", s.hashrate_ghs, s.expected_ghs, s.error_pct);
     ADD("axeforge_power_watts %.2f\naxeforge_input_volts %.3f\naxeforge_core_volts %.3f\naxeforge_core_amps %.2f\n", s.pin, s.vin, s.vout, s.iout);
+    if (s.vrm_eff_pct > 0) ADD("axeforge_vrm_efficiency_percent %.1f\naxeforge_vrm_loss_watts %.2f\n", s.vrm_eff_pct, s.vrm_loss_w);
+    if (s.rth_cw > 0) ADD("axeforge_thermal_resistance_cw %.3f\n", s.rth_cw);
+    ADD("axeforge_rx_crc_errors_total %lu\n", (unsigned long) s.rx_crc_err);
     ADD("axeforge_chip_temp_max_celsius %.1f\naxeforge_vr_temp_celsius %.1f\n", s.chip_temp_max, s.vr_temp);
     ADD("axeforge_frequency_mhz %u\naxeforge_core_mv %u\naxeforge_uptime_seconds %lu\n", s.freq_mhz, s.core_mv, (unsigned long) s.uptime_s);
     ADD("axeforge_mining %d\naxeforge_overclocked %d\naxeforge_throttle_pct %u\n", s.status == SysStatus::Mining, gates::active(), throttle::pct());
@@ -1285,7 +1295,7 @@ static esp_err_t metrics_get(httpd_req_t *req)
             work::nbits_to_difficulty(s.network_nbits));
     }
     for (int i = 0; i < 2; i++) ADD("axeforge_fan_rpm{fan=\"%d\"} %u\naxeforge_fan_percent{fan=\"%d\"} %u\n", i + 1, s.fan_rpm[i], i + 1, s.fan_duty[i]);
-    for (int i = 0; i < AF_NUM_ASICS; i++) ADD("axeforge_chip_ghs{chip=\"%d\"} %.1f\naxeforge_chip_temp_celsius{chip=\"%d\"} %.1f\n", i + 1, s.chip_ghs[i], i + 1, s.chip_temp[i]);
+    for (int i = 0; i < AF_NUM_ASICS; i++) ADD("axeforge_chip_ghs{chip=\"%d\"} %.1f\naxeforge_chip_temp_celsius{chip=\"%d\"} %.1f\naxeforge_chip_active_clusters{chip=\"%d\"} %d\n", i + 1, s.chip_ghs[i], i + 1, s.chip_temp[i], i + 1, __builtin_popcount((unsigned) s.chip_core_mask[i]));
     for (int i = 0; i < AF_POOLS; i++) {
         const PoolState &p = s.pools[i];
         if (!p.enabled) continue;
@@ -1333,6 +1343,7 @@ static esp_err_t boost_post(httpd_req_t *req)
 
 static esp_err_t poolstats_get(httpd_req_t *req) { return send_json(req, poolstats::json()); }
 static esp_err_t bests_get(httpd_req_t *req) { return send_json(req, stats::days_json()); }
+static esp_err_t proofs_get(httpd_req_t *req) { return send_json(req, proofs::json()); }
 
 static esp_err_t incidents_get(httpd_req_t *req) { return send_json(req, incidents::json()); }
 static esp_err_t health_get(httpd_req_t *req) { return send_json(req, health::json()); }
@@ -1534,6 +1545,8 @@ static esp_err_t pools_post(httpd_req_t *req)
     cJSON *j = json_parse(body);
     free(body);
     if (!j) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad json");
+    PoolCfg before[AF_MAX_POOLS];
+    memcpy(before, settings::get().pools, sizeof(before));
     cJSON *list = cJSON_GetObjectItem(j, "pools");
     if (cJSON_IsArray(list)) {
         char *s = cJSON_PrintUnformatted(list);
@@ -1544,6 +1557,19 @@ static esp_err_t pools_post(httpd_req_t *req)
     if (cJSON_IsString(mode)) settings::get().pool_mode = strcmp(mode->valuestring, "failover") ? PoolMode::Split : PoolMode::Failover;
     cJSON_Delete(j);
     settings::save();
+    // Payout-hijack protection: always record and alert on pool URL or payout user changes
+    char who[48];
+    peer_ip(req, who, sizeof(who));
+    const PoolCfg *after = settings::get().pools;
+    for (int i = 0; i < AF_MAX_POOLS; i++) {
+        if (strcmp(before[i].url, after[i].url) != 0 || strcmp(before[i].user, after[i].user) != 0 ||
+            before[i].port != after[i].port) {
+            incidents::add(incidents::Pool, "Pool %d changed by %s: %s:%u (%s)", i + 1, who, after[i].url,
+                           after[i].port, after[i].user);
+            notify::post(NOTIFY_POOL | NOTIFY_FAULT, "pool %d changed by %s -> %s:%u (user %.48s)", i + 1, who,
+                         after[i].url, after[i].port, after[i].user);
+        }
+    }
     pools::reconfigure();  // reconnects in place, no reboot
     return httpd_resp_sendstr(req, "Pools saved. Reconnecting...");
 }
@@ -2377,6 +2403,7 @@ void start()
         {"/api/boost", HTTP_POST, boost_post, NULL},
         {"/api/poolstats", HTTP_GET, poolstats_get, NULL},
         {"/api/bests", HTTP_GET, bests_get, NULL},
+        {"/api/proofs", HTTP_GET, proofs_get, NULL},
     };
     for (auto u : uris) {
         if (strncmp(u.uri, "/api/", 5) == 0) {

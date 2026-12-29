@@ -8,6 +8,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "core/state.h"
+
 static const char *TAG = "asic";
 
 #define UART UART_NUM_1
@@ -79,6 +81,17 @@ static uint8_t crc5(const uint8_t *data, int len)
         uint8_t d = data[i];
         crc = ((crc << 4) & 0x1f) ^ LUT[((crc >> 1) ^ (d >> 4)) & 0x0f];
         crc = ((crc << 4) & 0x1f) ^ LUT[((crc >> 1) ^ d) & 0x0f];
+    }
+    return crc;
+}
+
+// BM13xx RX frames cover payload bytes + the top 3 response-type bits of the CRC byte.
+static uint8_t crc5_rx(const uint8_t *data, int len, uint8_t trailer)
+{
+    uint8_t crc = crc5(data, len);
+    for (int bit = 7; bit >= 5; bit--) {
+        uint8_t fb = ((crc >> 4) ^ ((trailer >> bit) & 1)) & 1;
+        crc = ((crc << 1) & 0x1f) ^ (fb ? 0x05 : 0);
     }
     return crc;
 }
@@ -810,6 +823,10 @@ static bool read_frame(AsicResult &out, int timeout_ms)
 {
     uint8_t b[9];
     if (!read_synced_frame(b, sizeof(b), timeout_ms)) return false;
+    if (crc5_rx(b + 2, 6, b[8]) != (b[8] & 0x1f)) {
+        g_state.rx_crc_err++;
+        return false;
+    }
     uint32_t nonce;
     memcpy(&nonce, b + 2, 4);
     if (!(b[8] & 0x80)) {
@@ -833,6 +850,10 @@ static bool read_frame(AsicResult &out, int timeout_ms)
 {
     uint8_t b[11];
     if (!read_synced_frame(b, sizeof(b), timeout_ms)) return false;
+    if (crc5_rx(b + 2, 8, b[10]) != (b[10] & 0x1f)) {
+        g_state.rx_crc_err++;
+        return false;
+    }
     uint32_t nonce;
     memcpy(&nonce, b + 2, 4);
     uint8_t midstate = b[6];

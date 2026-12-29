@@ -37,9 +37,9 @@ Ideas and enhancements beyond the current feature set:
 ### Future Enhancements
 11. **Pareto-Optimal Dynamic Throttling**
     - Use `tuner::best_for_watts()` during `Solar`, `Fleet`, and `sched_power_w` throttling to step both voltage and frequency down together for ~15–30% better J/TH under watt caps.
-12. **I2C Bus Lockup Recovery**
+12. **I2C Bus Lockup Recovery** *(Implemented)*
     - Add a 9-clock SCL recovery sequence in `i2c_bus` on consecutive read failures before `SENSOR_LOSS_S` cuts power.
-13. **RX Frame CRC5 Verification (`bm13xx::receive`)**
+13. **RX Frame CRC5 Verification (`bm13xx::receive`)** *(Implemented)*
     - Verify incoming `crc5` on ASIC register/nonce frames and track `rx_crc_err` to prevent noisy UART frames from skewing telemetry or triggering false stalls.
 14. **Double-Buffered NVS Blobs & Opportunistic Chip Re-Probing**
     - A/B CRC32 NVS slots for `af_energy` / `vfprof`, plus periodic re-probing of derated chips when ambient temperatures drop.
@@ -99,5 +99,29 @@ Ideas and enhancements beyond the current feature set:
     - Use `esp_sha_acquire_hardware()` + `esp_sha_dma()` / `mbedtls_sha256` HW acceleration in `work.cpp` to verify shares and build double-SHA256 merkle roots in microseconds off the CPU.
 42. **Live Power/Thermal Efficiency Auto-Trim & Hardware Fault Telemetry**
     - Add TPS546 `VOUT_TRIM` load-line compensation, per-ASIC thermal drift tracking, and an on-demand hardware diagnostics view (`GET /api/hw/diag`) with PMBus fault decoding and I2C bus scan.
-43. **Web UI Modularization & Build-Time Asset Optimization**
-    - Split `main/web/index.html` into source modules (`web/src/*.{html,css,js}`) assembled and safely minified at CMake build time, plus `settings.cpp` descriptor-table refactoring and unified `net/poller` task consolidation to cut internal task stacks further.
+43. **Web UI Modularization & Build-Time Asset Optimization** *(Partially Implemented: `settings_schema.h` + `cfg_v2` & `netpoller` done in v1.8.0)*
+    - Split `main/web/index.html` into source modules (`web/src/*.{html,css,js}`) assembled and safely minified at CMake build time.
+44. **Power-Normalized Thermal Resistance (`R_th`, °C/W) & Paste-vs-Dust Diagnostics** *(Implemented: live `rthCw`)*
+    - Track live `°C/W` thermal impedance across any wattage to separate thermal-paste pump-out from heatsink dust buildup.
+45. **On-Board DC-DC VRM Conversion Efficiency (`pout / pin`) & Phase-Loss Monitor** *(Implemented: `vrmEff`, `vrmLossW`)*
+    - Compute real buck efficiency and VRM heat dissipation (`pin - pout`) on PMBus boards to catch a dropped power phase or detached VRM pad early.
+46. **Live Nonce-Space Core-Cluster Health Audit & Silicon Binning Card** *(Implemented: 16-bucket `coreMask`)*
+    - Track a 16-bucket per-chip nonce-domain bitmap (`nonce >> 28`) to catch silent dead BM13xx core clusters that don't trip HW error counters, and combine with `vfprof` into a shareable Silicon Binning Card.
+47. **Thermal-Shock Soft-Start Ramp & Post-Pause Heat-Soak Fan Purge** *(Implemented: 45 s post-pause fan purge)*
+    - Opt-in gentle clock ramp (`°C/min` or `W/s`) on Solar/Price/Schedule wake-ups, plus a 45 s post-shutdown fan after-run to prevent PCB heat-soak.
+48. **Solo Coinbase Consensus Audit & Tamper-Evident Block-Win Proof Vault (`/api/proofs`)** *(Implemented: Proof Vault)*
+    - Persist the last 3 block/all-time-best share proofs (80-byte header hex, difficulty, pool, height, timestamp) in NVS and expose `GET /api/proofs`, plus BIP-34/SegWit commitment consensus checks.
+49. **Native Local Bitcoin Core RPC & DATUM Gateway Integration ("Zero-Third-Party Solo Mode")**
+    - Poll LAN Bitcoin Core/Knots JSON-RPC and DATUM Gateway directly to verify `prev_hash`/`height`/`nbits` against your own node with zero internet dependency.
+50. **Warm Failover Heartbeat Shares & Reward-Spike Auto-Boost**
+    - Optional tiny keep-alive job drip (~0.5% hash) to standby failover pools so vardiff stays warm, plus optional auto-`boost` when block rewards or mempool fees spike.
+51. **Day-Ahead Look-Ahead Tariff Planner & Home-Battery SOC-Aware Solar Mining**
+    - Use cached 24–48 h Energy-Charts slots for "Run Cheapest N Hours/Day", daily cost caps, and 3-tier price scaling (negative price → Auto-Boost), plus battery SOC floor/hysteresis in `solar.cpp`.
+52. **Active Smart-Plug Emergency Mains Cutoff & Autonomous Cold-Reboot**
+    - Opt-in Shelly/Tasmota relay cutoff if `plug::watts()` stays >15 W after `board::shutdown()` (shorted buck FET breaker) and delayed-on remote cold-reboots.
+53. **Swarm Dead-Man Watchdog ("Fleet Sentinel") & Consolidated Daily Fleet Digest**
+    - Alert via Discord/Telegram if any Swarm peer goes offline or drops >30% hashrate, and send one unified daily fleet summary.
+54. **Zero-Touch Fleet Provisioning: `{host}`/`{board}`/`{mac4}` Worker Templating & Leader-Pull Convergence** *(Implemented: worker templating)*
+    - Expand `{host}`, `{board}`, and `{mac4}` in pool usernames so one synced Swarm config yields unique per-miner workers, plus optional `fleet_leader_ip` pull-convergence.
+55. **Payout-Hijack Protection: Un-Suppressible Pool-Change Alert & Physical-Button Lock** *(Implemented: pool-change alert)*
+    - Always log & alert old→new pool/payout changes with client IP, with an optional physical BOOT-button press confirmation window for pool edits, OTP disable, or unsigned OTA uploads.

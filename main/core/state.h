@@ -189,6 +189,7 @@ struct MinerState {
     uint16_t core_mv = 0;
     float chip_ghs[AF_NUM_ASICS] = {};
     float chip_err_ghs[AF_NUM_ASICS] = {};
+    uint16_t chip_core_mask[AF_NUM_ASICS] = {};  // 16-bucket nonce-cluster liveness bitmap (nonce >> 28)
     float hashrate_ghs = 0;       // smoothed total
     float expected_ghs = 0;       // freq * cores
     float error_pct = 0;          // hw errors / total
@@ -200,6 +201,9 @@ struct MinerState {
     // Power / thermal
     float vin = 0, iin = 0, pin = 0;
     float vout = 0, iout = 0;
+    float vrm_eff_pct = 0;    // buck conversion efficiency 100 * (vout*iout)/pin (0 if unavailable)
+    float vrm_loss_w = 0;     // regulator + board losses (pin - vout*iout)
+    float rth_cw = 0;         // power-normalized thermal resistance (chip_temp_max - ambient) / pout (°C/W)
     float chip_temp[AF_NUM_ASICS] = {};
     bool chip_temp_own[AF_NUM_ASICS] = {};  // false = borrowed from the nearest board sensor
     float chip_temp_max = 0;
@@ -265,6 +269,7 @@ struct MinerState {
     double last_hash_diff = 0;
     uint32_t hashes_checked = 0;  // nonces verified on the ESP32
     uint32_t dup_results = 0;     // results the chips reported twice (dropped, never submitted)
+    uint32_t rx_crc_err = 0;      // UART RX frames dropped for invalid CRC5
 };
 
 extern MinerState g_state;

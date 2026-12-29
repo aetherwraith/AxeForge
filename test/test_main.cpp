@@ -18,6 +18,7 @@
 #include "fake_tps546.h"
 #include "hw/tps546.h"
 #include "mining/payout.h"
+#include "mining/proofs.h"
 #include "mining/work.h"
 #include "mbedtls/sha256.h"
 #include "sv2_aead.h"
@@ -793,6 +794,39 @@ static void test_settings_cfg_v2()
     CHECK(settings_codec::encode(a, pools_in, buf, 32) == 0);
 }
 
+static void test_worker_template_and_proof_header()
+{
+    char out[64];
+    settings_codec::expand_worker("bc1qabc.{host}-{board}-{mac4}", "gamma-602-1", "gamma", "a1b2", out, sizeof(out));
+    CHECK(strcmp(out, "bc1qabc.gamma-602-1-gamma-a1b2") == 0);
+
+    // Unknown placeholder kept literally
+    settings_codec::expand_worker("bc1qabc.{unknown}", "h", "b", "0000", out, sizeof(out));
+    CHECK(strcmp(out, "bc1qabc.{unknown}") == 0);
+
+    // Truncation safe
+    char tiny[12];
+    settings_codec::expand_worker("bc1q.{host}", "verylonghostname", "gamma", "ffff", tiny, sizeof(tiny));
+    CHECK(strlen(tiny) == 11 && strncmp(tiny, "bc1q.verylo", 11) == 0);
+
+    // Proof header matches Bitcoin Genesis block hash
+    Work w = {};
+    w.version = 1;
+    w.ntime = 1231006505u;
+    w.nbits = 0x1d00ffffu;
+    const char *merkle_be = "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b";
+    uint8_t mb[32];
+    work::hex2bin(merkle_be, mb, 32);
+    for (int i = 0; i < 32; i++) w.merkle_root[i] = mb[31 - i];
+    uint8_t hdr[80], hash[32], be[32];
+    proofs::build_header(w, 2083236893u, 1u, hdr);
+    work::dsha256(hdr, 80, hash);
+    for (int i = 0; i < 32; i++) be[i] = hash[31 - i];
+    char hex[65];
+    work::bin2hex(be, 32, hex);
+    CHECK(strcmp(hex, "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f") == 0);
+}
+
 static void test_json_helpers()
 {
     cJSON *j = json_parse("{\"a\":{\"b\":[10,{\"v\":\"42.5\"}]}}");
@@ -842,6 +876,7 @@ int main()
     test_tps546_set_core();
     test_pmbus_status_word();
     test_settings_cfg_v2();
+    test_worker_template_and_proof_header();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed ? 1 : 0;
 }

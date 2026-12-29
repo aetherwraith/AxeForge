@@ -336,4 +336,27 @@ inline bool decode(const uint8_t *src, size_t len, Settings &s, OnPools on_pools
     return true;
 }
 
+// Expand {host}, {board}, {mac4} placeholders inside a pool username template.
+// Unknown placeholders are copied literally; output is always NUL-terminated.
+inline void expand_worker(const char *tmpl, const char *host, const char *board, const char *mac4, char *out,
+                          size_t cap)
+{
+    if (!cap) return;
+    if (!tmpl) { out[0] = 0; return; }
+    size_t pos = 0;
+    auto put = [&](const char *s) {
+        if (!s) return;
+        while (*s && pos + 1 < cap) out[pos++] = *s++;
+    };
+    for (const char *p = tmpl; *p && pos + 1 < cap;) {
+        if (*p == '{') {
+            if (strncmp(p, "{host}", 6) == 0) { put(host); p += 6; continue; }
+            if (strncmp(p, "{board}", 7) == 0) { put(board); p += 7; continue; }
+            if (strncmp(p, "{mac4}", 6) == 0) { put(mac4); p += 6; continue; }
+        }
+        out[pos++] = *p++;
+    }
+    out[pos] = 0;
+}
+
 } // namespace settings_codec

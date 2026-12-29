@@ -2,6 +2,15 @@
 
 Newest first. Each release is a `## AxeForge vX.Y.Z` section; the release workflow puts that section on the GitHub release page. Changes that are merged but not yet released go under **Unreleased**.
 
+## AxeForge v1.9.0
+
+### Silicon, Solo & Fleet Intelligence
+- **VRM conversion efficiency & thermal resistance (`R_th`):** Computes live DC-DC buck efficiency (`vrmEff`, `%`), VRM/board dissipation (`vrmLossW`, W), and power-normalized thermal impedance (`rthCw`, °C/W @ 25 °C ref) in `/api/status` and Prometheus `/api/metrics`.
+- **Live nonce-space core-cluster health audit:** Tracks a 16-bucket per-chip nonce-domain bitmap (`nonce >> 28`) across verified results (`chips[].coreMask` and `chips[].clusters` in `/api/status`, plus `axeforge_chip_active_clusters` in `/api/metrics`) to detect silent dead ASIC core clusters.
+- **Tamper-evident Block-Win & Record-Share Proof Vault (`GET /api/proofs`):** Persists the top 3 cryptographic block/best-share proofs (exact 80-byte Bitcoin header hex, hash, difficulty, height, pool, job ID, extranonce2) in NVS (`"proofs"`) via the non-blocking `nvs_flush` worker.
+- **Zero-touch `{host}` / `{board}` / `{mac4}` worker templating & pool-change alerts:** Expands `{host}`, `{board}`, and `{mac4}` in pool usernames across V1/V2 auth, submits, and payout checks so one Swarm-synced pool config gives every miner a unique worker name; any `/api/pools` URL/port/user change now records an incident and fires a notification with the client IP.
+- **Hardware resilience:** Added 9-clock SCL I2C bus lockup recovery in `i2c_bus.cpp` on consecutive read/write errors, BM13xx RX frame CRC5 verification (`rxCrcErr` in `/api/status` and `/api/metrics`), and a 45 s post-pause heat-soak fan purge at 50% before spinning down.
+
 ## AxeForge v1.8.0
 
 ### Architecture & Reliability
