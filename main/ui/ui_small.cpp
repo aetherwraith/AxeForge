@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_timer.h"
 #include "lvgl.h"
 #include "ui/theme.h"
@@ -81,7 +82,7 @@ static lv_obj_t *s_pool_tot, *s_pool_rows[AF_POOLS];
 static lv_obj_t *s_chip_ghs[AF_NUM_ASICS], *s_chip_sub[AF_NUM_ASICS], *s_chip_bar[AF_NUM_ASICS];
 // system
 static lv_obj_t *s_qr, *s_sys;
-static char s_qr_text[192] = "";
+static EXT_RAM_BSS_ATTR char s_qr_text[192];
 
 // ------------------------------------------------------------------ helpers
 static lv_obj_t *label(lv_obj_t *p, const lv_font_t *f, lv_color_t c, const char *t)

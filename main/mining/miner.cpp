@@ -677,7 +677,7 @@ void start()
     s_win_start = esp_timer_get_time();
     xTaskCreatePinnedToCore(job_task, "jobs", 6144, NULL, 10, &s_job_task, 1);
     xTaskCreatePinnedToCore(result_task, "results", 6144, NULL, 12, NULL, 1);
-    xTaskCreate(counter_task, "hashctr", 4096, NULL, 6, NULL);
+    xTaskCreatePinnedToCore(counter_task, "hashctr", 4096, NULL, 6, NULL, 1);
 }
 
 void pause(bool p)

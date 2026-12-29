@@ -8,7 +8,10 @@
 #define I2C_PORT I2C_NUM_0
 #define I2C_SDA AF_PIN_I2C_SDA
 #define I2C_SCL AF_PIN_I2C_SCL
-#define I2C_HZ 100000
+#ifndef AF_I2C_HZ
+#define AF_I2C_HZ 400000  // Fast-mode 400 kHz: all supported PMBus/temp/fan/OLED ICs support >=400 kHz
+#endif
+#define I2C_HZ AF_I2C_HZ
 #define I2C_TIMEOUT pdMS_TO_TICKS(100)
 
 static SemaphoreHandle_t s_lock;

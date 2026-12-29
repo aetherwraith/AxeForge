@@ -431,13 +431,11 @@ void log_regulator(const char *why)
 Error check_faults()
 {
     if (!s_powered) return Error::None;
-    uint8_t sb = s_rev7 ? tps546::status_byte() : tps53647::status_byte();
-    if (sb == 0x00) return Error::None;
-    uint8_t si = s_rev7 ? tps546::status_iout() : tps53647::status_iout();
-    uint8_t sv = s_rev7 ? tps546::status_vout() : tps53647::status_vout();
-    uint8_t sn = s_rev7 ? tps546::status_input() : tps53647::status_input();
-    uint8_t st = s_rev7 ? tps546::status_temp() : tps53647::status_temp();
-    return board_common::check_pmbus_faults(sb, si, sv, sn, st);
+    if (s_rev7)
+        return board_common::check_pmbus_word(tps546::status_word(), tps546::status_iout, tps546::status_vout,
+                                              tps546::status_input, tps546::status_temp);
+    return board_common::check_pmbus_word(tps53647::status_word(), tps53647::status_iout, tps53647::status_vout,
+                                          tps53647::status_input, tps53647::status_temp);
 }
 
 const char *error_text(Error e) { return board_common::error_text(e, NO_CHIPS_TEXT); }

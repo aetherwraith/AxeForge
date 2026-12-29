@@ -380,6 +380,12 @@ void log_status(const char *why)
 }
 
 uint8_t status_byte() { return read_status(STATUS_BYTE); }
+uint16_t status_word()
+{
+    uint16_t w = 0xffff;
+    if (s_initialized) i2c_bus::read_word_le(ADDR, 0x79, &w);
+    return w;
+}
 uint8_t status_iout() { return read_status(STATUS_IOUT); }
 uint8_t status_vout() { return read_status(STATUS_VOUT); }
 uint8_t status_input() { return read_status(STATUS_INPUT); }

@@ -9,6 +9,7 @@
 // Bluetooth is shut down and its memory released once Wi-Fi is set up.
 namespace ble_setup {
 void start(const char *pop);  // from the Wi-Fi code when the setup network opens; pop may be null
+void release();               // reclaim unused BTDM memory once normal networking is up
 bool active();
 const char *name();  // advertised name, "" when off
 }

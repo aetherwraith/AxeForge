@@ -141,12 +141,18 @@ static void flush()
     buf[0] = 0x40;  // control byte: data
     for (int page = 0; page < H / 8; page++) {
         int off = page * W;
-        if (s_have_prev && memcmp(s_prev_fb + off, s_fb + off, W) == 0) continue;
-        memcpy(s_prev_fb + off, s_fb + off, W);
-        uint8_t win[] = {0x21, 0, W - 1, 0x22, (uint8_t) page, (uint8_t) page};
+        int first = 0, last = W - 1;
+        if (s_have_prev) {
+            while (first < W && s_prev_fb[off + first] == s_fb[off + first]) first++;
+            if (first == W) continue;
+            while (last > first && s_prev_fb[off + last] == s_fb[off + last]) last--;
+        }
+        int len = last - first + 1;
+        memcpy(s_prev_fb + off + first, s_fb + off + first, len);
+        uint8_t win[] = {0x21, (uint8_t) first, (uint8_t) last, 0x22, (uint8_t) page, (uint8_t) page};
         cmd(win, sizeof(win));
-        memcpy(buf + 1, s_fb + off, W);
-        i2c_bus::write(OLED_ADDR, buf, sizeof(buf));
+        memcpy(buf + 1, s_fb + off + first, len);
+        i2c_bus::write(OLED_ADDR, buf, len + 1);
     }
     s_have_prev = true;
 }

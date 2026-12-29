@@ -63,13 +63,13 @@ void init()
     u.unit_id = ADC_UNIT_1;
     if (adc_oneshot_new_unit(&u, &s_adc) != ESP_OK) return;
     adc_oneshot_chan_cfg_t c = {};
-    c.atten = ADC_ATTEN_DB_12;
+    c.atten = ADC_ATTEN_DB_6;  // 0..~1.75 V: ~1.8x better resolution & linearity on 0.9-1.5 V ASIC core rail
     c.bitwidth = ADC_BITWIDTH_DEFAULT;
     adc_oneshot_config_channel(s_adc, ADC_CHANNEL_1, &c);
     adc_cali_curve_fitting_config_t cc = {};
     cc.unit_id = ADC_UNIT_1;
     cc.chan = ADC_CHANNEL_1;
-    cc.atten = ADC_ATTEN_DB_12;
+    cc.atten = ADC_ATTEN_DB_6;
     cc.bitwidth = ADC_BITWIDTH_DEFAULT;
     s_cali_ok = adc_cali_create_scheme_curve_fitting(&cc, &s_cali) == ESP_OK;
     if (!s_cali_ok) ESP_LOGW(TAG, "no ADC calibration: core voltage readback unavailable");
@@ -92,10 +92,18 @@ bool pin(float &w) { return ina_read(INA260_POWER, 10e-3f, false, w); }
 
 float vcore()
 {
-    int raw = 0, mv = 0;
-    if (!s_adc || adc_oneshot_read(s_adc, ADC_CHANNEL_1, &raw) != ESP_OK) return NAN;
-    // without calibration the raw count can't be turned into volts: say so, not 0 V
-    if (s_cali_ok && adc_cali_raw_to_voltage(s_cali, raw, &mv) == ESP_OK) return mv / 1000.0f;
+    if (!s_adc || !s_cali_ok) return NAN;
+    int sum_raw = 0, got = 0;
+    for (int i = 0; i < 16; i++) {
+        int raw = 0;
+        if (adc_oneshot_read(s_adc, ADC_CHANNEL_1, &raw) == ESP_OK) {
+            sum_raw += raw;
+            got++;
+        }
+    }
+    if (!got) return NAN;
+    int mv = 0;
+    if (adc_cali_raw_to_voltage(s_cali, sum_raw / got, &mv) == ESP_OK) return mv / 1000.0f;
     return NAN;
 }
 

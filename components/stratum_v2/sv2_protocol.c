@@ -2,6 +2,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+static void *sv2_alloc(size_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
+}
+static void *sv2_calloc(size_t n)
+{
+    void *p = sv2_alloc(n);
+    if (p) memset(p, 0, n);
+    return p;
+}
+#else
+static void *sv2_alloc(size_t n) { return malloc(n); }
+static void *sv2_calloc(size_t n) { return calloc(1, n); }
+#endif
 
 // --- Difficulty conversion helpers (self-contained, no external dependency) ---
 
@@ -537,12 +554,8 @@ sv2_ext_job_t *sv2_parse_new_extended_mining_job(const uint8_t *payload, uint32_
     uint8_t merkle_count = payload[pos++];
     if (merkle_count > SV2_MAX_MERKLE_BRANCHES) return NULL;
     if ((uint32_t)pos + (uint32_t)merkle_count * 32 > len) return NULL;
-
-    uint8_t merkle_path[SV2_MAX_MERKLE_BRANCHES][32];
-    for (int i = 0; i < merkle_count; i++) {
-        memcpy(merkle_path[i], payload + pos, 32);
-        pos += 32;
-    }
+    const uint8_t *merkle_data = payload + pos;
+    pos += (int)merkle_count * 32;
 
     // coinbase_tx_prefix: B0_64K = 2 byte LE length + data
     if ((uint32_t)pos + 2 > len) return NULL;
@@ -557,8 +570,8 @@ sv2_ext_job_t *sv2_parse_new_extended_mining_job(const uint8_t *payload, uint32_
     if ((uint32_t)pos + suffix_len > len) return NULL;
     const uint8_t *suffix_data = payload + pos;
 
-    // Allocate and populate the job
-    sv2_ext_job_t *job = calloc(1, sizeof(sv2_ext_job_t));
+    // Allocate and populate the job in PSRAM (avoids 640 B stack copy & internal DRAM pressure)
+    sv2_ext_job_t *job = sv2_calloc(sizeof(sv2_ext_job_t));
     if (!job) return NULL;
 
     job->job_id = job_id;
@@ -566,13 +579,12 @@ sv2_ext_job_t *sv2_parse_new_extended_mining_job(const uint8_t *payload, uint32_
     job->version_rolling_allowed = version_rolling_allowed;
     job->ntime = has_min_ntime ? min_ntime : 0;
     job->merkle_path_count = merkle_count;
-
-    for (int i = 0; i < merkle_count; i++) {
-        memcpy(job->merkle_path[i], merkle_path[i], 32);
+    if (merkle_count > 0) {
+        memcpy(job->merkle_path, merkle_data, (size_t)merkle_count * 32);
     }
 
     if (prefix_len > 0) {
-        job->coinbase_prefix = malloc(prefix_len);
+        job->coinbase_prefix = sv2_alloc(prefix_len);
         if (!job->coinbase_prefix) {
             free(job);
             return NULL;
@@ -582,7 +594,7 @@ sv2_ext_job_t *sv2_parse_new_extended_mining_job(const uint8_t *payload, uint32_
     job->coinbase_prefix_len = prefix_len;
 
     if (suffix_len > 0) {
-        job->coinbase_suffix = malloc(suffix_len);
+        job->coinbase_suffix = sv2_alloc(suffix_len);
         if (!job->coinbase_suffix) {
             free(job->coinbase_prefix);
             free(job);

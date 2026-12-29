@@ -970,7 +970,7 @@ function swBulkOta(){const f=$('swotabin').files[0];if(!f)return toast('Choose a
  const x=new XMLHttpRequest(),pb=$('swotaprog');pb.style.display='block';x.upload.onprogress=e=>pb.firstChild.style.width=(100*e.loaded/e.total)+'%';
  x.onload=()=>{if(x.status==401){toast('Log in first, then push again');askLogin()}else{toast(x.responseText);loadSwarm()}};x.onerror=()=>toast('Upload failed');
  x.open('POST','/api/swarm/ota');x.setRequestHeader('X-AxeForge','1');if(SESS)x.setRequestHeader('X-AxeForge-Session',SESS);x.send(f)}
-setInterval(()=>{if(cur=='swarm'&&!document.hidden)loadSwarm()},5000);
+setInterval(()=>{if(cur=='swarm'&&!document.hidden)loadSwarm()},15000);
 function applyThemeCfg(){const h=new Date().getHours();setTheme(cfg.autoTheme?(h>=7&&h<19?1:(cfg.theme==1?0:cfg.theme)):cfg.theme)}
 async function loadCfg(){const res=await fetch('/api/settings');if(!res.ok)return;const d=await res.json().catch(()=>null);if(!d||!d.limits)return;cfg=d;applyThemeCfg();
  // the board's limits go on the sliders first: a range input can't hold a value
@@ -1198,7 +1198,7 @@ $('logf').oninput=renderLog;
 async function pollLogs(){clearTimeout(logTimer);if(cur!='system')return;
  if(!logPaused&&(!sseOk||!logSince)){try{const r=await (await fetch('/api/logs?since='+logSince)).json();if(r.ms)logBoot=Date.now()-r.ms;if(r.text){const parts=r.text.split('\n');
   if(logLines.length&&logSince)logLines[logLines.length-1]+=parts.shift();logLines.push(...parts);if(logLines.length>2000)logLines=logLines.slice(-1500);renderLog()}logSince=r.next}catch(e){}}
- logTimer=setTimeout(pollLogs,sseOk?2000:1000)}
+ if(!sseOk||!logSince)logTimer=setTimeout(pollLogs,1000)}
 
 /* ---------------- chart: hashrate / temp / power, last hour or 24 h; best shares */
 let cMetric='hashrate',cRange='hour',HOUR=null,DAY=null,HP=null;  // HP: hover points [x, y, value, seconds ago]
@@ -1317,7 +1317,7 @@ function upload(f){if(!f)return;if(!confirm(`Install ${f.name} (${(f.size/1024|0
 let sseOk=false,sseEs=null;
 function startSse(){if(!window.EventSource)return;if(sseEs)sseEs.close();
  const es=new EventSource('/api/events'+(SESS?'?session='+encodeURIComponent(SESS):''));sseEs=es;
- es.onopen=()=>{sseOk=true};es.onerror=()=>{sseOk=false};
+ es.onopen=()=>{sseOk=true};es.onerror=()=>{sseOk=false;if(cur=='system')pollLogs()};
  es.addEventListener('status',e=>{try{const d=JSON.parse(e.data),x=hr(d.hashrate),L=cfg.limits||{};
   $('hrv').textContent=x[0];$('hru').textContent=x[1];$('kup').textContent=dur(d.uptime);
   const pwr=d.pin??d.power;if(pwr!=null){const m={...S,chipTemp:d.chipTemp,vrTemp:d.vrTemp,power:pwr,fanPct:d.fanPct};

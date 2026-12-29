@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -34,7 +35,7 @@ struct Store {
     Entry e[MAX_ENTRIES];
 };
 
-static Store s_st;
+static EXT_RAM_BSS_ATTR Store s_st;
 static bool s_fresh[MAX_ENTRIES];  // added in this boot: its time can be filled in once the clock is set
 static bool s_dirty = false;
 static uint32_t s_last_write = 0;

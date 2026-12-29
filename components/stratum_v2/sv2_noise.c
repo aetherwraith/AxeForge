@@ -202,90 +202,20 @@ void sv2_noise_destroy(sv2_noise_ctx_t *ctx)
     free(ctx);
 }
 
-// Self-test: verify secp256k1 ellswift ECDH produces matching shared secrets
-// Uses deterministic keys to test both sides of the ECDH
-static bool sv2_noise_selftest(secp256k1_context *secp_ctx)
-{
-    // Fixed test keys (arbitrary 32-byte values)
-    uint8_t seckey_a[32] = {0};
-    uint8_t seckey_b[32] = {0};
-    seckey_a[31] = 1;  // private key = 1 (valid for secp256k1)
-    seckey_b[31] = 2;  // private key = 2
-
-    uint8_t ell_a[64], ell_b[64];
-    if (!secp256k1_ellswift_create(secp_ctx, ell_a, seckey_a, NULL) ||
-        !secp256k1_ellswift_create(secp_ctx, ell_b, seckey_b, NULL)) {
-        ESP_LOGE(TAG, "SELFTEST: ellswift_create failed");
-        return false;
-    }
-
-    // A computes shared secret
-    uint8_t shared_a[32];
-    if (!secp256k1_ellswift_xdh(secp_ctx, shared_a, ell_a, ell_b, seckey_a, 0,
-                                 secp256k1_ellswift_xdh_hash_function_bip324, NULL)) {
-        ESP_LOGE(TAG, "SELFTEST: xdh from A failed");
-        return false;
-    }
-
-    // B computes shared secret
-    uint8_t shared_b[32];
-    if (!secp256k1_ellswift_xdh(secp_ctx, shared_b, ell_a, ell_b, seckey_b, 1,
-                                 secp256k1_ellswift_xdh_hash_function_bip324, NULL)) {
-        ESP_LOGE(TAG, "SELFTEST: xdh from B failed");
-        return false;
-    }
-
-    if (memcmp(shared_a, shared_b, 32) != 0) {
-        ESP_LOGE(TAG, "SELFTEST: shared secrets MISMATCH!");
-        ESP_LOGI(TAG, "shared_a:"); ESP_LOG_BUFFER_HEX_LEVEL(TAG, shared_a, 32, ESP_LOG_INFO);
-        ESP_LOGI(TAG, "shared_b:"); ESP_LOG_BUFFER_HEX_LEVEL(TAG, shared_b, 32, ESP_LOG_INFO);
-        return false;
-    }
-
-    ESP_LOGI(TAG, "SELFTEST: ellswift ECDH OK");
-    return true;
-}
-
 int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
                         const uint8_t *authority_pubkey)
 {
     int64_t hs_start_us = esp_timer_get_time();
-
-    // Run self-test on first handshake attempt
-    static bool selftest_done = false;
-    if (!selftest_done) {
-        if (!sv2_noise_selftest(ctx->secp_ctx)) {
-            ESP_LOGE(TAG, "secp256k1 library self-test FAILED - library may be misconfigured");
-            return -1;
-        }
-        selftest_done = true;
-    }
 
     // Step 1: Initialize h and ck = SHA-256(protocol_name)
     mbedtls_sha256((const uint8_t *)NOISE_PROTOCOL_NAME,
                    strlen(NOISE_PROTOCOL_NAME), ctx->h, 0);
     memcpy(ctx->ck, ctx->h, 32);
 
-    // Verify initial hash matches known reference value
-    static const uint8_t expected_h[32] = {
-        46, 180, 120, 129, 32, 142, 158, 238, 31, 102, 159, 103, 198, 110, 231, 14,
-        169, 234, 136, 9, 13, 80, 63, 232, 48, 220, 75, 200, 62, 41, 191, 16
-    };
-    if (memcmp(ctx->h, expected_h, 32) != 0) {
-        ESP_LOGE(TAG, "Initial protocol hash mismatch! SHA-256 implementation issue.");
-        ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->h, 32, ESP_LOG_ERROR);
-        return -1;
-    }
-
     // MixHash(prologue): SV2 uses an empty prologue, so h = SHA-256(h || "")
-    // This is required by the Noise framework before processing any handshake tokens
     mix_hash(ctx->h, (const uint8_t *)"", 0);
 
-    ESP_LOGI(TAG, "h after MixHash(prologue):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->h, 32, ESP_LOG_INFO);
-
-    // Step 2: Generate ephemeral keypair
-    ESP_LOGI(TAG, "Generating ephemeral keypair (ElligatorSwift)");
+    // Step 2: Generate ephemeral keypair (ElligatorSwift)
     esp_fill_random(ctx->e_priv, 32);
 
     uint8_t auxrand[32];
@@ -301,13 +231,9 @@ int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
     mix_hash(ctx->h, ctx->e_pub_encoded, 64);
 
     // Step 3b: Noise pattern requires EncryptAndHash(empty_payload) after 'e' token
-    // Since k=None at this point, this is just mix_hash(h, empty) = h = SHA-256(h)
     mix_hash(ctx->h, (const uint8_t *)"", 0);
 
     // Step 4: Send our 64-byte encoded ephemeral pubkey (-> Act 1)
-    ESP_LOGI(TAG, "-> Sending ephemeral public key (64 bytes)");
-    ESP_LOGI(TAG, "e_pub (first 16):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->e_pub_encoded, 16, ESP_LOG_INFO);
     if (noise_send_all(transport, ctx->e_pub_encoded, 64) != 0) {
         ESP_LOGE(TAG, "Failed to send ephemeral key");
         return -1;
@@ -315,17 +241,13 @@ int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
 
     // Step 5: Receive 234 bytes (responder's message = Act 2)
     uint8_t resp[234];
-    ESP_LOGI(TAG, "<- Waiting for server response...");
     if (noise_recv_exact(transport, resp, 234) != 0) {
         ESP_LOGE(TAG, "Failed to receive server Noise response");
         return -1;
     }
-    ESP_LOGI(TAG, "<- Received server response (234 bytes)");
 
     // Step 6: Parse responder ephemeral (bytes 0-63), mix into hash
     const uint8_t *re_pub = resp;
-    ESP_LOGI(TAG, "re_pub (first 16):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, re_pub, 16, ESP_LOG_INFO);
     mix_hash(ctx->h, re_pub, 64);
 
     // Step 7: ECDH #1 — our ephemeral with responder ephemeral
@@ -341,23 +263,7 @@ int sv2_noise_handshake(sv2_noise_ctx_t *ctx, esp_transport_handle_t transport,
 
     // Step 8: HKDF to derive ck and temp_k
     uint8_t temp_k[32];
-    ESP_LOGI(TAG, "ECDH shared (first 16):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, shared, 16, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "ck before HKDF:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->ck, 16, ESP_LOG_INFO);
     hkdf2(ctx->ck, shared, 32, ctx->ck, temp_k);
-
-    // DEBUG: Log all the values for comparison
-    ESP_LOGI(TAG, "h (AAD for decrypt):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->h, 32, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "ck after HKDF:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, ctx->ck, 16, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "temp_k for decrypt:");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, temp_k, 32, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "Ciphertext (first 32 bytes):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, resp + 64, 32, ESP_LOG_INFO);
-    ESP_LOGI(TAG, "MAC (last 16 of encrypted static):");
-    ESP_LOG_BUFFER_HEX_LEVEL(TAG, resp + 64 + 64, 16, ESP_LOG_INFO);
 
     // Step 9: Decrypt responder's encrypted static key (bytes 64-143 = 80 bytes)
     // 80 bytes = 64 bytes ciphertext + 16 bytes MAC

@@ -236,10 +236,8 @@ void log_regulator(const char *why) { tps546::log_status(why); }
 Error check_faults()
 {
     if (!s_powered) return Error::None;
-    uint8_t sb = tps546::status_byte();
-    if (sb == 0x00) return Error::None;
-    return board_common::check_pmbus_faults(sb, tps546::status_iout(), tps546::status_vout(),
-                                            tps546::status_input(), tps546::status_temp());
+    return board_common::check_pmbus_word(tps546::status_word(), tps546::status_iout, tps546::status_vout,
+                                          tps546::status_input, tps546::status_temp);
 }
 
 const char *error_text(Error e)

@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "esp_bt.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -93,6 +94,14 @@ void start(const char *pop)
     ESP_LOGW(TAG, "Bluetooth setup on: find %s in the ESP BLE Provisioning app", s_name);
 }
 
+void release()
+{
+    if (s_active || s_ended) return;
+    s_ended = true;
+    if (esp_bt_mem_release(ESP_BT_MODE_BTDM) == ESP_OK)
+        ESP_LOGI(TAG, "released unused Bluetooth memory");
+}
+
 bool active() { return s_active; }
 const char *name() { return s_name; }
 
@@ -101,6 +110,7 @@ const char *name() { return s_name; }
 #else
 namespace ble_setup {
 void start(const char *) {}
+void release() {}
 bool active() { return false; }
 const char *name() { return ""; }
 }

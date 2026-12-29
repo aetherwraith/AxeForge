@@ -23,6 +23,7 @@ float vout();
 float iout();
 
 uint8_t status_byte();
+uint16_t status_word();
 uint8_t status_iout();
 uint8_t status_vout();
 uint8_t status_input();

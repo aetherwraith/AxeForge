@@ -66,7 +66,7 @@ static volatile bool s_scan = false, s_scanning = false;
 // swarm control: the action asked for, and what each miner answered
 static volatile int s_action = 0;  // index into ACTIONS + 1, 0 = none
 static volatile bool s_acting = false;
-static char s_action_result[512] = "";
+static EXT_RAM_BSS_ATTR char s_action_result[512];
 struct Action {
     const char *name, *path, *body, *done;
 };
@@ -503,7 +503,7 @@ static void run_bulk_ota()
 struct Target {
     char ip[16], name[33];
 };
-static Target s_targets[MAX_PEERS];  // off the stack: only the swarm task uses it
+static EXT_RAM_BSS_ATTR Target s_targets[MAX_PEERS];  // off the stack: only the swarm task uses it
 
 // The other AxeForge miners that are online.
 static int targets()
@@ -600,7 +600,7 @@ static const char *update_one(const char *ip, const char **done)
 static void run_rollout()
 {
     const int n = targets();
-    static char out[sizeof(s_action_result)];
+    static EXT_RAM_BSS_ATTR char out[sizeof(s_action_result)];
     out[0] = 0;
     if (!n) snprintf(out, sizeof(out), "No other AxeForge miner online in the Swarm.");
     for (int i = 0; i < n; i++) {
@@ -637,7 +637,7 @@ static void run_action(const Action &a)
 {
     const int n = targets();
     Target *const t = s_targets;
-    static char out[sizeof(s_action_result)];
+    static EXT_RAM_BSS_ATTR char out[sizeof(s_action_result)];
     out[0] = 0;
     int ok = 0;
     for (int i = 0; i < n; i++) {

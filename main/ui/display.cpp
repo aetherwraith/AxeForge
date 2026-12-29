@@ -45,7 +45,7 @@ static const char *TAG = "display";
 #endif
 #define PIN_BTN_2 GPIO_NUM_0
 #define LONG_PRESS_MS 1500
-#define TDISPLAY_PCLK_HZ 6528000  // same as the stock firmware
+#define TDISPLAY_PCLK_HZ 15000000  // ST7789 8-bit 8080 supports 15+ MHz; ~2.3x faster flush than stock 6.5 MHz
 #define TDISPLAY_GAP_Y 35         // the 170-line panel sits 35 lines into the ST7789's 240
 
 static esp_lcd_panel_handle_t s_panel;
@@ -162,7 +162,7 @@ static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px)
     esp_lcd_panel_draw_bitmap(s_panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);
 }
 
-static void tick_cb(void *) { lv_tick_inc(2); }
+static void tick_cb(void *) { lv_tick_inc(10); }
 
 static void backlight_init()
 {
@@ -375,7 +375,7 @@ static void lvgl_init()
     ta.name = "lv_tick";
     esp_timer_handle_t t;
     esp_timer_create(&ta, &t);
-    esp_timer_start_periodic(t, 2000);
+    esp_timer_start_periodic(t, 10000);
 }
 
 static void buttons_init()

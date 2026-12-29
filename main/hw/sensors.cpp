@@ -34,9 +34,12 @@ static const char *TAG = "sensors";
 #define EMC2101_TACH_LSB 0x46
 #define EMC2101_TACH_MSB 0x47
 #define EMC2101_FAN_CONFIG 0x4A
-#define EMC2101_FAN_SETTING 0x4C  // 0..63
+#define EMC2101_FAN_SETTING 0x4C  // 0 .. 2 * EMC2101_PWM_FREQ_VAL
+#define EMC2101_PWM_FREQ 0x4D
 #define EMC2101_CONFIG_VALUE 0x04  // enable the tach input
 #define EMC2101_FAN_CONFIG_VALUE 0x23
+// 360 kHz / (2 * 8) = 22.5 kHz (ultrasonic, inside Intel 21-28 kHz 4-pin PWM spec; 0..16 linear steps)
+#define EMC2101_PWM_FREQ_VAL 0x08
 
 static bool s_emc_ok = false;
 
@@ -79,7 +82,8 @@ static bool init_one(int i)
 {
     Emc e(i);
     bool ok = e.ok && i2c_bus::write_byte(EMC2101_ADDR, EMC2101_CONFIG, EMC2101_CONFIG_VALUE) == ESP_OK &&
-              i2c_bus::write_byte(EMC2101_ADDR, EMC2101_FAN_CONFIG, EMC2101_FAN_CONFIG_VALUE) == ESP_OK;
+              i2c_bus::write_byte(EMC2101_ADDR, EMC2101_FAN_CONFIG, EMC2101_FAN_CONFIG_VALUE) == ESP_OK &&
+              i2c_bus::write_byte(EMC2101_ADDR, EMC2101_PWM_FREQ, EMC2101_PWM_FREQ_VAL) == ESP_OK;
 #ifdef AF_EMC_IDEALITY
     // diode model of the chip (reference firmware values)
     ok &= i2c_bus::write_byte(EMC2101_ADDR, EMC2101_IDEALITY, AF_EMC_IDEALITY) == ESP_OK;
@@ -106,7 +110,12 @@ void set_pct(int channel, float pct)
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     Emc e(channel);
-    if (e.ok) i2c_bus::write_byte(EMC2101_ADDR, EMC2101_FAN_SETTING, (uint8_t) (pct * 63.0f / 100.0f + 0.5f));
+    if (e.ok) {
+        const uint8_t max_step = EMC2101_PWM_FREQ_VAL * 2;
+        uint8_t step = (uint8_t) (pct * (float) max_step / 100.0f + 0.5f);
+        if (step > max_step) step = max_step;
+        i2c_bus::write_byte(EMC2101_ADDR, EMC2101_FAN_SETTING, step);
+    }
 }
 
 uint16_t rpm(int channel)
@@ -130,13 +139,15 @@ bool check()
 {
     bool fine = true;
     for (int i = 0; i < EMC_N; i++) {
-        uint8_t cfg = 0;
+        uint8_t cfg = 0, freq = 0;
         {
             Emc e(i);
-            if (!e.ok || i2c_bus::read(EMC2101_ADDR, EMC2101_FAN_CONFIG, &cfg, 1) != ESP_OK) continue;
+            if (!e.ok || i2c_bus::read(EMC2101_ADDR, EMC2101_FAN_CONFIG, &cfg, 1) != ESP_OK ||
+                i2c_bus::read(EMC2101_ADDR, EMC2101_PWM_FREQ, &freq, 1) != ESP_OK)
+                continue;
         }
-        if (cfg == EMC2101_FAN_CONFIG_VALUE) continue;
-        ESP_LOGW(TAG, "fan controller %d config is %02x, it was reset - re-initialising", i + 1, cfg);
+        if (cfg == EMC2101_FAN_CONFIG_VALUE && freq == EMC2101_PWM_FREQ_VAL) continue;
+        ESP_LOGW(TAG, "fan controller %d config is %02x/%02x, it was reset - re-initialising", i + 1, cfg, freq);
         init_one(i);
         fine = false;
     }
@@ -385,7 +396,7 @@ bool init()
 {
     bool ok = i2c_bus::write_byte(EMC_ADDR, EMC_POLARITY, 0x00) == ESP_OK;
     ok &= i2c_bus::write_byte(EMC_ADDR, EMC_OUTPUT_CONFIG, 0x03) == ESP_OK;
-    ok &= i2c_bus::write_byte(EMC_ADDR, EMC_BASE_F123, (1 << 0) | (1 << 3)) == ESP_OK;
+    ok &= i2c_bus::write_byte(EMC_ADDR, EMC_BASE_F123, 0x00) == ESP_OK;  // 26.0 kHz ultrasonic PWM on both fans
     ok &= i2c_bus::write_byte(EMC_ADDR, EMC_FAN1 + EMC_OFS_CONFIG1, (0b01 << 3)) == ESP_OK;
     ok &= i2c_bus::write_byte(EMC_ADDR, EMC_FAN2 + EMC_OFS_CONFIG1, (0b01 << 3)) == ESP_OK;
     if (!ok) ESP_LOGE(TAG, "EMC2302 init failed");
@@ -459,8 +470,14 @@ static float tmp_read(int dev)
 
 static bool tmp_present(int dev)
 {
-    for (int tries = 0; tries < 3; tries++)
-        if (!isnan(tmp_read(dev))) return true;
+    for (int tries = 0; tries < 3; tries++) {
+        if (!isnan(tmp_read(dev))) {
+            // Set 220 ms conversion rate (R1:R0 = 11) instead of 27.5 ms POR default to reduce self-heating
+            uint8_t cfg[3] = {0x01, 0x60, 0x00};
+            i2c_bus::write(TMP_BASE + dev, cfg, sizeof(cfg));
+            return true;
+        }
+    }
     return false;
 }
 

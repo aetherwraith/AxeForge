@@ -437,7 +437,7 @@ static void monitor_task(void *)
                 emergency(SysStatus::Fault, why);
                 continue;
             }
-            if (++tick % 5 == 0) {
+            if (++tick % 2 == 0) {
                 board::Error e = board::check_faults();
                 if (e != board::Error::None) {
                     emergency(SysStatus::Fault, board::error_text(e));
@@ -610,5 +610,5 @@ namespace monitor {
 const char *last_emergency() { return s_note.magic == EMERGENCY_NOTE_MAGIC ? s_note.text : ""; }
 uint32_t emergency_count() { return s_note.magic == EMERGENCY_NOTE_MAGIC ? s_note.count : 0; }
 void start_paused() { s_start_paused = true; }
-void start() { xTaskCreate(monitor_task, "monitor", 4096, NULL, 15, NULL); }
+void start() { xTaskCreatePinnedToCore(monitor_task, "monitor", 4096, NULL, 15, NULL, 0); }
 }

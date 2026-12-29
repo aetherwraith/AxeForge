@@ -247,6 +247,7 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
         s_retries = 0;
         s_joined = true;
         staticip::got_ip(staticip::Wifi);
+        ble_setup::release();  // reclaim unused BTDM RAM once Wi-Fi is up
         if (s_setup) {
             esp_wifi_set_mode(WIFI_MODE_STA);
             s_setup = false;

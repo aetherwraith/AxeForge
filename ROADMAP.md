@@ -83,7 +83,7 @@ Ideas and enhancements beyond the current feature set:
     - Maintain a compact 16-bucket log₂ histogram of verified ASIC shares on the Pools tab and LCD to visualize solo-mining distribution and catch silent high-difficulty share drops.
 34. **Stratum V1 `client.reconnect` & Self-Signed TLS Fingerprint Pinning**
     - Handle pool-initiated `client.reconnect` gracefully and allow per-pool SHA-256 cert pinning for self-signed LAN Stratum-TLS proxies (Datum, local Public-Pool/CKPool).
-35. **Pre-Hashed Coinbase Midstate (`work.cpp`)**
+35. **Pre-Hashed Coinbase Midstate (`work.cpp`)** *(Implemented)*
     - Precompute the SHA-256 midstate of all full 64-byte blocks of `coinb1 + en1` once per template and stream only `(tail, en2, coinb2)` to slash per-job CPU hashing overhead on large OCEAN/multi-output coinbases.
 36. **PSU Idle-Voltage & DC Cable-Resistance (`mOhm`) Sensing on TPS546 Boards**
     - Sample `tps546::read_vin()` while `!s_powered` on Bitaxe Gamma/Supra/Hex so `psu::tick()` computes real input cable/connector resistance (`mOhm`) and warns on loose barrel/XT30 connectors before they heat up.
@@ -95,3 +95,9 @@ Ideas and enhancements beyond the current feature set:
     - Read the active netif's actual netmask instead of hardcoding `/24` during Swarm scans, and merge the overlapping Swarm `Miners` and `Bulk actions` cards into one streamlined control panel.
 40. **Partitioned Proxy Extranonce Namespace (`work.cpp`, `proxy.cpp`)**
     - Reserve the high nibble of `extranonce2` (`0x00..0x7f` local miner, `0x80..0x83` LAN proxy clients) to guarantee zero nonce overlap even on 2-byte `en2_len` pools, with per-client idle disconnect timeouts.
+41. **Hardware ESP32-S3 SHA-256 Accelerator for Job Dispatch & Share Verification**
+    - Use `esp_sha_acquire_hardware()` + `esp_sha_dma()` / `mbedtls_sha256` HW acceleration in `work.cpp` to verify shares and build double-SHA256 merkle roots in microseconds off the CPU.
+42. **Live Power/Thermal Efficiency Auto-Trim & Hardware Fault Telemetry**
+    - Add TPS546 `VOUT_TRIM` load-line compensation, per-ASIC thermal drift tracking, and an on-demand hardware diagnostics view (`GET /api/hw/diag`) with PMBus fault decoding and I2C bus scan.
+43. **Web UI Modularization & Build-Time Asset Optimization**
+    - Split `main/web/index.html` into source modules (`web/src/*.{html,css,js}`) assembled and safely minified at CMake build time, plus `settings.cpp` descriptor-table refactoring and unified `net/poller` task consolidation to cut internal task stacks further.

@@ -70,18 +70,17 @@ static int8_t s_applied[AF_NUM_ASICS];  // offsets the chips run at now
 // ------------------------------------------------------------------ CRC
 static uint8_t crc5(const uint8_t *data, int len)
 {
-    uint8_t c[5] = {1, 1, 1, 1, 1};
-    for (int i = 0; i < len * 8; i++) {
-        uint8_t din = (data[i / 8] >> (7 - (i % 8))) & 1;
-        uint8_t n0 = c[4] ^ din;
-        uint8_t n2 = c[1] ^ c[4] ^ din;
-        c[4] = c[3];
-        c[3] = c[2];
-        c[2] = n2;
-        c[1] = c[0];
-        c[0] = n0;
+    static constexpr uint8_t LUT[16] = {
+        0x00, 0x05, 0x0a, 0x0f, 0x14, 0x11, 0x1e, 0x1b,
+        0x0d, 0x08, 0x07, 0x02, 0x19, 0x1c, 0x13, 0x16,
+    };
+    uint8_t crc = 0x1f;
+    for (int i = 0; i < len; i++) {
+        uint8_t d = data[i];
+        crc = ((crc << 4) & 0x1f) ^ LUT[((crc >> 1) ^ (d >> 4)) & 0x0f];
+        crc = ((crc << 4) & 0x1f) ^ LUT[((crc >> 1) ^ d) & 0x0f];
     }
-    return (c[4] << 4) | (c[3] << 3) | (c[2] << 2) | (c[1] << 1) | c[0];
+    return crc;
 }
 
 static uint16_t crc16_false(const uint8_t *data, int len)
@@ -255,8 +254,10 @@ static bool send_pll(float target, int chip = -1)
             for (int p2 = 7; p2 > 0; p2--) {
                 int fb = (int) roundf(target / 25.0f * (ref * p2 * p1));
                 float f = 25.0f * fb / (ref * p2 * p1);
-                if (fb >= 0xa0 && fb <= 0xef && fabsf(target - f) <= min_diff && p1 >= p2 && p1 * p2 < pmin &&
-                    p2 <= p2min) {
+                float diff = fabsf(target - f);
+                if (fb >= 0xa0 && fb <= 0xef && p1 >= p2 &&
+                    (diff < min_diff - 1e-4f ||
+                     (fabsf(diff - min_diff) <= 1e-4f && p1 * p2 <= pmin && p2 <= p2min))) {
                     p2min = p2;
                     pmin = p1 * p2;
                     best_ref = ref;
@@ -264,7 +265,7 @@ static bool send_pll(float target, int chip = -1)
                     best_p1 = p1;
                     best_p2 = p2;
                     best_f = f;
-                    min_diff = fabsf(target - f);
+                    min_diff = diff;
                 }
             }
         }
@@ -347,11 +348,8 @@ struct RxHold {
 
 namespace asic {
 
-void uart_init()
+static void uart_install_here(void *arg)
 {
-    s_tx_lock = xSemaphoreCreateMutex();
-    s_rx_lock = xSemaphoreCreateMutex();
-    s_pll_lock = xSemaphoreCreateRecursiveMutex();
     uart_config_t cfg = {};
     cfg.baud_rate = 115200;
     cfg.data_bits = UART_DATA_8_BITS;
@@ -362,6 +360,35 @@ void uart_init()
     uart_param_config(UART, &cfg);
     uart_set_pin(UART, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     uart_driver_install(UART, 2048, 2048, 0, NULL, 0);
+    // Fire RX ISR as soon as one ASIC frame arrives (instead of 120-byte default)
+#if AF_ASIC_BM1397
+    uart_set_rx_full_threshold(UART, 9);
+#else
+    uart_set_rx_full_threshold(UART, 11);
+#endif
+    uart_set_rx_timeout(UART, 2);
+    if (arg) {
+        xSemaphoreGive((SemaphoreHandle_t) arg);
+        vTaskDelete(NULL);
+    }
+}
+
+void uart_init()
+{
+    s_tx_lock = xSemaphoreCreateMutex();
+    s_rx_lock = xSemaphoreCreateMutex();
+    s_pll_lock = xSemaphoreCreateRecursiveMutex();
+    // Bind UART1 RX ISR to Core 1 (where result_task/job_task live), away from Core 0 Wi-Fi/LVGL ISRs
+    if (xPortGetCoreID() != 1) {
+        SemaphoreHandle_t done = xSemaphoreCreateBinary();
+        if (done && xTaskCreatePinnedToCore(uart_install_here, "uart1_init", 2048, done, 10, NULL, 1) == pdPASS) {
+            xSemaphoreTake(done, portMAX_DELAY);
+            vSemaphoreDelete(done);
+            return;
+        }
+        if (done) vSemaphoreDelete(done);
+    }
+    uart_install_here(nullptr);
 }
 
 int init(float freq_mhz, int expected_chips, uint32_t difficulty)
@@ -628,13 +655,15 @@ void switch_to_fast_baud()
     RxHold hold;
 #if AF_ASIC_BM1397
     write_all(0x18, 0x00, 0x00, 0x60, 0x31);  // misc control: UART divider 0, 3.125 Mbaud
-    vTaskDelay(pdMS_TO_TICKS(500));
+    uart_wait_tx_done(UART, pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(20));
     uart_set_baudrate(UART, 3125000);
     uart_flush(UART);
     return;
 #endif
     write_all(0x28, 0x11, 0x30, 0x02, 0x00);  // 1 Mbaud
-    vTaskDelay(pdMS_TO_TICKS(500));
+    uart_wait_tx_done(UART, pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(20));
     uart_set_baudrate(UART, 1000000);
     uart_flush(UART);
 }

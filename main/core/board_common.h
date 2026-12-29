@@ -14,6 +14,20 @@ inline board::Error check_pmbus_faults(uint8_t sb, uint8_t si, uint8_t sv, uint8
     return board::Error::None;
 }
 
+// Fast 1-read PMBus check using STATUS_WORD (0x79): only fetches sub-status
+// registers whose summary bit is actually set, avoiding 5-read storms on benign flags.
+template <typename FI, typename FV, typename FN, typename FT>
+inline board::Error check_pmbus_word(uint16_t sw, FI rd_iout, FV rd_vout, FN rd_input, FT rd_temp)
+{
+    if (sw == 0x0000) return board::Error::None;
+    if (sw == 0xffff) return board::Error::PsuFault;
+    uint8_t si = (sw & 0x4010u) ? rd_iout() : 0x00;
+    uint8_t sv = (sw & 0x8020u) ? rd_vout() : 0x00;
+    uint8_t sn = (sw & 0x2008u) ? rd_input() : 0x00;
+    uint8_t st = (sw & 0x0004u) ? rd_temp() : 0x00;
+    return check_pmbus_faults((uint8_t) (sw & 0xff), si, sv, sn, st);
+}
+
 inline const char *error_text(board::Error e, const char *no_chips,
                               const char *no_reg = "Voltage regulator not found",
                               const char *psu_fault = "PSU / input voltage fault")

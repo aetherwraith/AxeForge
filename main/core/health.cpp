@@ -203,7 +203,7 @@ void tick_minute()
     if (g_state.status == SysStatus::Mining) {
         const int chips = g_state.chips_detected < AF_NUM_ASICS ? g_state.chips_detected : AF_NUM_ASICS;
         bool all = true;
-        float e[AF_NUM_ASICS];
+        float e[AF_NUM_ASICS] = {};
         for (int i = 0; i < chips; i++)
             if (isnan(e[i] = chip_err_pct(i))) all = false;
         if (all && chips) {

@@ -181,19 +181,26 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
     w.extranonce2[en2_len * 2] = 0;
 
     // coinbase = coinb1 + en1 + en2 + coinb2
-    // 4-slot LRU cache of decoded coinb1+en1 and coinb2 in PSRAM so Split mode doesn't thrash
+    // 4-slot LRU cache in PSRAM: pre-hashes (coinb1 + en1) once per template into pre_ctx
+    // so every job only clones the SHA-256 midstate and hashes (en2 + coinb2).
     struct CbCache {
         char *cb1 = nullptr, *cb2 = nullptr, *en1 = nullptr;
-        uint8_t *pre = nullptr, *post = nullptr;
-        size_t pre_len = 0, post_len = 0;
+        uint8_t *post = nullptr;
+        size_t post_len = 0;
+        mbedtls_sha256_context pre_ctx;
+        bool pre_ctx_valid = false;
         uint32_t seq = 0;
         void clear()
         {
             free(cb1); free(cb2); free(en1);
-            free(pre); free(post);
+            free(post);
             cb1 = cb2 = en1 = nullptr;
-            pre = post = nullptr;
-            pre_len = post_len = 0;
+            post = nullptr;
+            post_len = 0;
+            if (pre_ctx_valid) {
+                mbedtls_sha256_free(&pre_ctx);
+                pre_ctx_valid = false;
+            }
             seq = 0;
         }
     };
@@ -201,7 +208,7 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
     static uint32_t s_cb_seq = 0;
     CbCache *ce = nullptr;
     for (auto &c : s_cb) {
-        if (c.cb1 && c.cb2 && c.en1 &&
+        if (c.pre_ctx_valid && c.cb1 && c.cb2 && c.en1 &&
             strcmp(c.cb1, sj.coinb1) == 0 && strcmp(c.cb2, sj.coinb2) == 0 && strcmp(c.en1, extranonce1) == 0) {
             ce = &c;
             break;
@@ -218,18 +225,24 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
         ce->cb1 = cb_strdup(sj.coinb1);
         ce->cb2 = cb_strdup(sj.coinb2);
         ce->en1 = cb_strdup(extranonce1);
-        ce->pre = pre_len ? (uint8_t *) cb_alloc(pre_len) : nullptr;
+        uint8_t *pre_tmp = pre_len ? (uint8_t *) cb_alloc(pre_len) : nullptr;
         ce->post = post_len ? (uint8_t *) cb_alloc(post_len) : nullptr;
-        if (!ce->cb1 || !ce->cb2 || !ce->en1 || (pre_len && !ce->pre) || (post_len && !ce->post)) {
+        if (!ce->cb1 || !ce->cb2 || !ce->en1 || (pre_len && !pre_tmp) || (post_len && !ce->post)) {
+            free(pre_tmp);
             ce->clear();
             w.valid = false;
             return;
         }
-        if (ce->pre) {
-            size_t p = hex2bin(sj.coinb1, ce->pre, pre_len);
-            p += hex2bin(extranonce1, ce->pre + p, pre_len - p);
-            ce->pre_len = p;
+        size_t actual_pre = 0;
+        if (pre_tmp) {
+            actual_pre = hex2bin(sj.coinb1, pre_tmp, pre_len);
+            actual_pre += hex2bin(extranonce1, pre_tmp + actual_pre, pre_len - actual_pre);
         }
+        mbedtls_sha256_init(&ce->pre_ctx);
+        mbedtls_sha256_starts(&ce->pre_ctx, 0);
+        if (pre_tmp && actual_pre) mbedtls_sha256_update(&ce->pre_ctx, pre_tmp, actual_pre);
+        free(pre_tmp);  // pre bytes are already absorbed into pre_ctx
+        ce->pre_ctx_valid = true;
         if (ce->post) ce->post_len = hex2bin(sj.coinb2, ce->post, post_len);
     }
     ce->seq = ++s_cb_seq;
@@ -237,12 +250,11 @@ void build(const StratumJob &sj, const char *extranonce1, uint32_t en2, int en2_
     uint8_t en2_bin[16];
     size_t le2 = hex2bin(w.extranonce2, en2_bin, sizeof(en2_bin));
 
-    // Stream double-SHA256 directly over (pre, en2_bin, post): zero per-job heap alloc or memcpy
+    // Clone cached (coinb1+en1) midstate and stream only (en2_bin, post): zero per-job alloc/copy
     uint8_t first[32], pair[64];
     mbedtls_sha256_context ctx;
     mbedtls_sha256_init(&ctx);
-    mbedtls_sha256_starts(&ctx, 0);
-    if (ce->pre && ce->pre_len) mbedtls_sha256_update(&ctx, ce->pre, ce->pre_len);
+    mbedtls_sha256_clone(&ctx, &ce->pre_ctx);
     if (le2) mbedtls_sha256_update(&ctx, en2_bin, le2);
     if (ce->post && ce->post_len) mbedtls_sha256_update(&ctx, ce->post, ce->post_len);
     mbedtls_sha256_finish(&ctx, first);

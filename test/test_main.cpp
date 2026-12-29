@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "core/board_common.h"
 #include "core/fancurve.h"
 #include "core/json_util.h"
 #include "core/net_util.h"
@@ -682,6 +683,45 @@ static void test_tps546_set_core()
     CHECK(!tps546::set_core(2.50f));  // above safe range
 }
 
+static void test_pmbus_status_word()
+{
+    int calls = 0;
+    auto count = [&](uint8_t val) { return [&, val]() { calls++; return val; }; };
+
+    // Clean word: 0 sub-register reads
+    CHECK(board_common::check_pmbus_word(0x0000, count(0), count(0), count(0), count(0)) == board::Error::None);
+    CHECK(calls == 0);
+
+    // Bus-dead sentinel: immediate PsuFault with 0 sub-register reads
+    CHECK(board_common::check_pmbus_word(0xffff, count(0), count(0), count(0), count(0)) == board::Error::PsuFault);
+    CHECK(calls == 0);
+
+    // Only IOUT summary bit set -> only rd_iout called -> OverCurrent
+    calls = 0;
+    CHECK(board_common::check_pmbus_word(0x4000, count(0x80), count(0), count(0), count(0)) == board::Error::OverCurrent);
+    CHECK(calls == 1);
+
+    // Only VOUT summary bit set -> only rd_vout called -> VoutFault
+    calls = 0;
+    CHECK(board_common::check_pmbus_word(0x8000, count(0), count(0x80), count(0), count(0)) == board::Error::VoutFault);
+    CHECK(calls == 1);
+
+    // Only TEMP bit set -> only rd_temp called -> VrOverTemp
+    calls = 0;
+    CHECK(board_common::check_pmbus_word(0x0004, count(0), count(0), count(0), count(0x80)) == board::Error::VrOverTemp);
+    CHECK(calls == 1);
+
+    // Only INPUT bit set -> only rd_input called -> PsuFault
+    calls = 0;
+    CHECK(board_common::check_pmbus_word(0x2000, count(0), count(0), count(0x80), count(0)) == board::Error::PsuFault);
+    CHECK(calls == 1);
+
+    // Benign flag (e.g. CML bit 1) -> no fault sub-reads -> None
+    calls = 0;
+    CHECK(board_common::check_pmbus_word(0x0002, count(0xff), count(0xff), count(0xff), count(0xff)) == board::Error::None);
+    CHECK(calls == 0);
+}
+
 static void test_json_helpers()
 {
     cJSON *j = json_parse("{\"a\":{\"b\":[10,{\"v\":\"42.5\"}]}}");
@@ -729,6 +769,7 @@ int main()
     test_tps546_uv_warn_written();
     test_tps546_refused_limit();
     test_tps546_set_core();
+    test_pmbus_status_word();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed ? 1 : 0;
 }

@@ -779,11 +779,13 @@ static void peer_ip(httpd_req_t *req, char *out, size_t len)
     if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *) &a, &al) != 0) return;
     if (a.ss_family == AF_INET) {
         inet_ntop(AF_INET, &((struct sockaddr_in *) &a)->sin_addr, out, len);
+#if CONFIG_LWIP_IPV6
     } else if (a.ss_family == AF_INET6) {
         const uint8_t *b = ((struct sockaddr_in6 *) &a)->sin6_addr.s6_addr;
         static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
         if (memcmp(b, mapped, 12) == 0) snprintf(out, len, "%u.%u.%u.%u", b[12], b[13], b[14], b[15]);
         else inet_ntop(AF_INET6, b, out, len);
+#endif
     }
 }
 
@@ -2057,11 +2059,13 @@ static bool via_setup_ap(httpd_req_t *req)
     const uint8_t *b;
     if (a.ss_family == AF_INET) {
         b = (const uint8_t *) &((struct sockaddr_in *) &a)->sin_addr;
+#if CONFIG_LWIP_IPV6
     } else if (a.ss_family == AF_INET6) {
         static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
         b = ((struct sockaddr_in6 *) &a)->sin6_addr.s6_addr;
         if (memcmp(b, mapped, 12) != 0) return false;
         b += 12;
+#endif
     } else {
         return false;
     }
@@ -2307,6 +2311,7 @@ void start()
     httpd_handle_t h = NULL;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
+    cfg.core_id = 0;  // keep web/JSON/HTTP on Core 0, away from Core 1 mining
     cfg.max_uri_handlers = 64;
     cfg.recv_wait_timeout = 15;
     cfg.send_wait_timeout = 10;
