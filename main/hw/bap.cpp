@@ -280,7 +280,11 @@ void start()
     cfg.stop_bits = UART_STOP_BITS_1;
     cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
     cfg.source_clk = UART_SCLK_DEFAULT;
+#if CONFIG_UART_ISR_IN_IRAM
+    if (uart_driver_install(BAP_UART, 512, 0, 0, NULL, ESP_INTR_FLAG_IRAM) != ESP_OK) return;
+#else
     if (uart_driver_install(BAP_UART, 512, 0, 0, NULL, 0) != ESP_OK) return;
+#endif
     uart_param_config(BAP_UART, &cfg);
     uart_set_pin(BAP_UART, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     // PSRAM stack: UART only; settings go through save_later()

@@ -5,8 +5,6 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_FREERTOS_HZ=1000
-# Free 2x instruction cache (16 KB -> 32 KB; with MEMPROT=y that SRAM bank is otherwise unused)
-CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 # Keep UART1 RX ISR active in IRAM during NVS/OTA flash writes so ASIC nonces never overflow the 128 B FIFO
 CONFIG_UART_ISR_IN_IRAM=y
 
@@ -110,11 +108,9 @@ CONFIG_ETH_SPI_ETHERNET_W5500=y
 # miner to its best radio (net/wifi.cpp); the scan cache speeds the move up
 CONFIG_ESP_WIFI_11KV_SUPPORT=y
 CONFIG_ESP_WIFI_SCAN_CACHE=y
-# Trim unused WPA2-Enterprise (~30 KB flash) and oversized static Wi-Fi DMA buffers (~20 KB internal DRAM)
+# Trim unused WPA2-Enterprise (~30 KB flash) and static Wi-Fi RX DMA buffers
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
-CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
-CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER=y
-CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
 # IPv4-only firmware: drop unused IPv6 stack (~20 KB flash) and pin lwIP to Core 0 so it never preempts Core 1 mining
 CONFIG_LWIP_IPV6=n
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y

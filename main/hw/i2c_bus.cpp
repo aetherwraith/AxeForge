@@ -9,7 +9,7 @@
 #define I2C_SDA AF_PIN_I2C_SDA
 #define I2C_SCL AF_PIN_I2C_SCL
 #ifndef AF_I2C_HZ
-#define AF_I2C_HZ 400000  // Fast-mode 400 kHz: all supported PMBus/temp/fan/OLED ICs support >=400 kHz
+#define AF_I2C_HZ 100000  // SMBus standard 100 kHz: TPS546D24A PMBus rejects 400 kHz on Bitaxe pull-ups
 #endif
 #define I2C_HZ AF_I2C_HZ
 #define I2C_TIMEOUT pdMS_TO_TICKS(100)
